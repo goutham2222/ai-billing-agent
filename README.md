@@ -3,65 +3,69 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Fastify](https://img.shields.io/badge/Fastify-000000?style=for-the-badge&logo=fastify&logoColor=white)](https://fastify.dev/)
 [![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
-[![Google Gemini 1.5 Flash](https://img.shields.io/badge/Google%20Gemini%201.5%20Flash-8E75B2?style=for-the-badge&logo=google%20gemini&logoColor=white)](https://ai.google.dev/)
+[![Google Gemini](https://img.shields.io/badge/Google%20Gemini-8E75B2?style=for-the-badge&logo=google%20gemini&logoColor=white)](https://ai.google.dev/)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
 
-A self-hosted, multimodal WhatsApp billing platform that turns unstructured Kirana store receipts, voice notes, and vernacular texts into structured accounting, automated PDF invoices, and real-time customer debt tracking.
+A self-hosted, multi-tenant WhatsApp billing platform that turns unstructured Kirana store receipts, voice notes, and vernacular texts into structured accounting, automated PDF invoices, and real-time customer debt tracking.
 
 ---
 
 ## Architecture
 
 ### Overview
-The agent is built on an event-driven, decoupled micro-architecture designed specifically for conversational retail environments:
+The agent runs on an event-driven, multi-tenant architecture designed for conversational retail:
 
-- **Event-Driven Webhook Ingestion**: Receives inbound WhatsApp events from an Evolution API v2 gateway via Fastify HTTP endpoints, acknowledging immediately with `200 OK` in <10ms to eliminate Baileys retry loops.
-- **Single-Chat Unified Intent Routing**: Operates within a single store owner WhatsApp chat, using regex and linguistic heuristics to route between bill drafting, numeric confirmation shorthand (`1`, `2`, `3`), payment reminders, and Text-to-SQL analytics without conversational collisions.
-- **Asynchronous Background Offload**: Offloads Gemini 1.5 Flash multimodal parsing, PDFKit invoice generation, and customer WhatsApp messaging to asynchronous background tasks for real-time responsiveness.
-- **Dual-Storage Persistence**: Combines Supabase Storage buckets (`bills` for incoming voice/image binaries and `invoices` for generated PDF receipts) with a PostgreSQL relational database for strict transactional consistency and atomic state transitions.
+- **Event-Driven Webhook Ingestion**: Receives inbound WhatsApp events from Evolution API v2 via Fastify, acknowledging with `200 OK` in <10ms to prevent Baileys retry loops.
+- **Single-Chat Unified Intent Routing**: Processes all interactions inside a single store owner WhatsApp chat—routing between bill extraction, numeric confirmation shorthand (`1`, `2`, `3`), payment reminders, and Text-to-SQL analytics without state collisions.
+- **Multi-Tenant Instance Isolation**: Supports N stores on a single server. Incoming webhooks resolve the store tenant via `payload.instance` and scope all database queries and notifications by `tenant_id`.
+- **Zero-Tunnel Cloud Gateway**: In production (`infra/docker-compose.prod.yml`), Caddy automatically terminates Let's Encrypt HTTPS and proxies `/webhook/*`, `/onboard*`, and `/health` to Fastify while keeping Evolution API, Postgres, and Redis private inside Docker.
+- **Security Hardening**: Constant-time `x-webhook-secret` verification, per-IP sliding-window rate limiting, group/broadcast filtering, owner-phone authorization on all ingestion & BI routes, read-only Text-to-SQL sandboxing, and non-enumerable invoice PDF paths.
 
 ```mermaid
 flowchart TD
     User["Store Owner / Customer (WhatsApp)"]
-    Evo["Evolution API v2 Gateway (Docker)"]
+    Caddy["Caddy HTTPS Reverse Proxy (:443)"]
+    Evo["Evolution API v2 Gateway (Internal Docker)"]
     Webhook["Fastify Inbound Webhook (/webhook/billing)"]
-    Router{"Unified Intent Classifier"}
-    
-    Extractor["Gemini 1.5 Flash Multimodal Extractor"]
+    Onboard["Merchant QR Portal (/onboard)"]
+    Router{"Unified Intent Classifier + Tenant Resolver"}
+
+    Extractor["Gemini Multimodal Extractor"]
     StateEngine["Pending Actions State Engine"]
     ManagerSQL["Manager Text-to-SQL Engine (Read-Only PG)"]
     Reminders["Customer Reminders Engine"]
     PDFGen["PDFKit Invoice Engine"]
-    
+
     subgraph Storage["Supabase Cloud"]
-        DB[("PostgreSQL Database: customers, bills, pending_actions")]
-        BucketMedia[("Storage Bucket: bills (Raw Audio / Photos)")]
-        BucketPDF[("Storage Bucket: invoices (Generated Receipts)")]
+        DB[("PostgreSQL: tenants, customers, bills, pending_actions")]
+        BucketMedia[("Storage Bucket: billing-media (Private)")]
+        BucketPDF[("Storage Bucket: invoices (PDF Receipts)")]
     end
-    
+
     User -->|"Voice / Image / Text / Commands"| Evo
-    Evo -->|"Webhook POST (200 OK + Async)"| Webhook
+    User -->|"Scan QR / Pairing Code"| Caddy --> Onboard
+    Evo -->|"Webhook POST + x-webhook-secret"| Webhook
     Webhook --> Router
-    
+
     Router -->|"Bill Ingestion (Text / Audio / Photo)"| Extractor
     Extractor -->|"Structured JSON Bill"| StateEngine
-    StateEngine -->|"Save Draft & Awaiting Confirmation"| DB
-    StateEngine -->|"Dispatches Review Card"| Evo
-    
+    StateEngine -->|"Save Tenant-Scoped Draft"| DB
+    StateEngine -->|"Dispatch Review Card"| Evo
+
     Router -->|"Shorthand Reply (1, 2, 3)"| StateEngine
     StateEngine -->|"Finalize Paid / Udhaar"| DB
     StateEngine -->|"Trigger Receipt"| PDFGen
-    PDFGen -->|"Save PDF"| BucketPDF
-    PDFGen -->|"Deliver PDF Document"| Evo
-    
+    PDFGen -->|"Save UUID PDF"| BucketPDF
+    PDFGen -->|"Deliver PDF to Customer"| Evo
+
     Router -->|"Analytics Query (? / sales / debt)"| ManagerSQL
-    ManagerSQL -->|"Sanitized SELECT Query"| DB
+    ManagerSQL -->|"Tenant-Scoped SELECT Query"| DB
     ManagerSQL -->|"Natural Language Summary"| Evo
-    
+
     Router -->|"Reminder Command (remind name)"| Reminders
-    Reminders -->|"Fetch Pending Debt"| DB
+    Reminders -->|"Fetch Tenant Pending Debt"| DB
     Reminders -->|"Polite WhatsApp Reminder"| Evo
-    
+
     Extractor -.->|"Offload Media Binaries"| BucketMedia
     Evo -->|"Delivers to WhatsApp"| User
 ```
@@ -70,157 +74,119 @@ flowchart TD
 
 ## Key Features
 
-### 1. Multimodal Ingestion
-- **Voice Note Billing**: Accepts WhatsApp audio messages (`.ogg` / `.opus`), stores raw audio in Supabase Storage, and natively transcribes item quantities, prices, and customer details using Gemini 1.5 Flash.
-- **Paper Receipt OCR**: Parses images of handwritten register chits or printed thermal receipts with zero manual data entry.
-- **Text Stream**: Ingests shorthand conversational messages like `"Ramesh 9876543210 2 sugar 90, 1 oil 160 paid"`.
-
-### 2. Vernacular Debt Semantics
-- Automatically detects settlement versus credit status across English, Hindi, and Telugu:
-  - **Settled / Cash**: `paid`, `cash`, `gpay`, `phonepe`, `received`, `settled`, `jama`, `diya`, `ichadu`.
-  - **Credit / Udhaar**: `udhaar`, `baki`, `baaki`, `credit`, `pending`, `katha`, `khata`, `ivvali`, `lena hai`.
-
-### 3. 3-Tier Customer CRM
-- **Tier 1: Existing Customer**: Matched by phone number or name (`ILIKE`). The confirmation card dynamically surfaces their outstanding balance:
-  ```text
-  Customer: Ramesh (Existing — Outstanding Udhaar: Rs. 1,450)
-  ```
-- **Tier 2: New Customer Onboarded**: Registered automatically when a name or phone is seen for the first time, starting with `0` initial debt.
-- **Tier 3: Walk-in Customer (Anonymous)**: Assigned when no identifiers are present.
-- **Walk-in Credit Prevention**: Anonymous walk-in bills cannot be confirmed as Udhaar (`2`). The system alerts the store owner and holds the draft until customer identification is provided.
-
-### 4. Atomic State Engine
-- **Single Active Draft**: Exactly one draft is active per store owner at any time. Ingesting a new bill automatically marks any pending unconfirmed draft as `superseded`.
-- **Deterministic Shorthand**: Review drafts are confirmed using numeric shorthand:
-  - `1` (or `paid`, `settled`) ➔ Confirm Paid
-  - `2` (or `udhaar`, `pending`) ➔ Confirm Udhaar
-  - `3` (or `cancel`, `discard`) ➔ Discard Draft
-- **60-Second Finalization Window**: If an owner replies shorthand after confirmation, the system checks `resolved_at`. If resolved within 60 seconds, it alerts:
-  ```text
-  ⚠️ This bill has already been confirmed and finalized.
-  ```
-- **Quantity-Prefix Preservation**: Eliminates numeric prefix ambiguity so messages like `"2 cold drinks 80"` extract as line items rather than triggering shorthand confirmation `2`.
-
-### 5. Invoicing & Reminders
-- **Branded PDF Generation**: Uses PDFKit to produce clean tax invoices with store branding, itemized tables, totals, and colored status badges (`PAID` in green, `PENDING UDHAAR` in amber).
-- **Zero Owner Document Spam**: The store owner receives only a text confirmation card; PDF documents are not spammed to the owner's chat.
-- **Direct Customer Delivery**: Delivered directly to the customer's WhatsApp if a valid 10+ digit phone exists. For placeholder numbers (`newcust-`, `walkin-`), the PDF URL is silently stored in `bills.pdf_url`.
-- **Vernacular Payment Reminders**: The owner can trigger payment reminders via `"remind <name>"` to query outstanding balances and dispatch polite reminders in the customer's preferred language.
-
-### 6. Text-to-SQL Analytics
-- **Conversational Business Intelligence**: Store owners can ask natural language business questions directly in WhatsApp (e.g., `"? Who owes more than 500 rupees?"`, `"Total sales today?"`, `"Aaj ka hisaab?"`).
-- **Strict Read-Only Guardrails**:
-  - Enforces `SELECT`-only execution; all mutating statements (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`) and multi-statement semicolons (`;`) are blocked.
-  - Access to PostgreSQL system tables (`pg_*`, `information_schema`) is restricted.
-  - Executed on a dedicated PostgreSQL read-only transaction with a strict 3000ms timeout and a 50-row output clamp.
+1. **Multimodal Ingestion**: Parses WhatsApp voice notes (`.ogg`/`.opus`), handwritten/printed receipt photos, and conversational text via Gemini (`gemini-3.8-flash` with automatic fallback).
+2. **Vernacular Debt Semantics**: Understands English, Hindi, and Telugu payment/debt cues (`paid`, `jama`, `cash`, `udhaar`, `baki`, `ivvali`, `lena hai`).
+3. **3-Tier Customer CRM**: Automatically classifies **Existing Customers** (surfacing live unpaid debt), **New Customers**, and **Anonymous Walk-ins** (with an Udhaar guardrail blocking anonymous credit).
+4. **Atomic State Engine**: Single active draft per owner (`superseded` protection), deterministic `1`/`2`/`3` shorthand, 60-second finalization lock, and quantity-prefix preservation (`"2 cold drinks 80"` won't trigger `2`).
+5. **Dynamic PDFKit Invoicing & Reminders**: Generates branded PDFs, suppresses owner PDF spam (delivering PDFs only to customers with valid deliverable numbers), and supports `remind <name>` debt reminders.
+6. **Read-Only Text-to-SQL Analytics**: Translates natural language queries into `SELECT`-only SQL with AST/regex guardrails, `SET TRANSACTION READ ONLY`, 3000ms timeouts, and mandatory `tenant_id` isolation.
+7. **Self-Serve Merchant Onboarding (`/onboard`)**: Browser portal for linking any number of store WhatsApp accounts via live QR code or 8-digit phone pairing code.
 
 ---
 
-## Quickstart & Testing Guide
+## Step-by-Step Setup & Deployment Guide
 
-### Prerequisites
-- **Node.js**: v20.x or higher
-- **Docker & Docker Compose**: For running Evolution API v2 gateway
-- **Supabase Project**: PostgreSQL database and Storage buckets (`bills`, `invoices`)
-- **Google Gemini API Key**: For multimodal bill extraction and SQL translation
-- **Active WhatsApp Number**: Connected to the Evolution API instance
+### Step 1: Prepare External Accounts (Required for Both Cloud & Local)
+
+1. **Supabase Project**:
+   - Create a free project at [supabase.com](https://supabase.com).
+   - Go to **Project Settings → API** and copy:
+     - `SUPABASE_URL`
+     - `SUPABASE_SERVICE_ROLE_KEY`
+   - Go to **Project Settings → Database** and copy the direct PostgreSQL connection string (`ADMIN_DATABASE_URL`).
+   - *(Recommended for Production)* Run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) in the Supabase SQL Editor to create a restricted `readonly_user`, and note that connection string as `READONLY_DATABASE_URL`. (If you skip this, you can temporarily use your standard connection string for `READONLY_DATABASE_URL`; the app still enforces `SET TRANSACTION READ ONLY` per session.)
+   - **No manual table or bucket creation is needed**: the backend automatically creates `tenants`, `customers`, `bills`, `pending_actions`, and the `billing-media` + `invoices` storage buckets on first boot when `ADMIN_DATABASE_URL` is provided.
+2. **Google Gemini API Key**:
+   - Generate an API key at [aistudio.google.com](https://aistudio.google.com).
 
 ---
 
-### Local Setup
+### Step 2: Choose Your Deployment Path
 
-1. **Clone the repository:**
+#### Option A: 1-Click Cloud Deploy on Azure (Recommended — No Tunnel Needed)
+
+Use this path to deploy the entire stack (Fastify + Evolution API + Postgres + Redis + Caddy HTTPS) onto an Azure Ubuntu VM. **Skip Option B completely.**
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgoutham2222%2Fai-billing-agent%2Fmain%2Finfra%2Fazure%2Fazuredeploy.json)
+
+1. Click **Deploy to Azure** above (or run `az deployment group create --resource-group <rg> --template-file infra/azure/main.bicep`).
+2. Fill in the template parameters:
+   - **Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
+   - **VM Size**: Keep `Standard_B2als_v2` (2 vCPU / 4 GB RAM, fits within Azure for Students 4-vCPU limit; if unavailable in one region, switch region or pick `Standard_B2s`).
+   - **DNS Label Prefix**: Any unique lowercase name (e.g., `my-kirana-bot`). Your HTTPS URL becomes `https://my-kirana-bot.eastus.cloudapp.azure.com`.
+   - **SSH Public Key**: Paste your `~/.ssh/id_ed25519.pub` (or `id_rsa.pub`).
+   - **Secrets**: Enter `geminiApiKey`, `supabaseUrl`, `supabaseServiceRoleKey`, `adminDatabaseUrl`, `readonlyDatabaseUrl`, `storeOwnerPhone`, and strong random strings for `evolutionApiKey`, `webhookSecret`, `adminApiKey`, and `postgresPassword`.
+3. Wait ~3–4 minutes for `cloud-init` to install Docker, build the app, and obtain a Let's Encrypt TLS certificate via Caddy.
+4. Verify the server is live by visiting `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/health`.
+5. **Proceed directly to Step 3 (Connect WhatsApp).**
+
+---
+
+#### Option B: Local Development Setup (For Coding & Local Testing)
+
+Use this path **only** if running on your laptop.
+
+1. **Clone & install**:
    ```bash
    git clone https://github.com/goutham2222/ai-billing-agent.git
    cd ai-billing-agent
-   ```
-
-2. **Install dependencies:**
-   ```bash
    npm install
    ```
-
-3. **Configure Environment Variables:**
-   Copy `.env.example` to `.env` and fill in the required keys:
+2. **Configure `.env`**:
    ```bash
    cp .env.example .env
    ```
-   Key environment variables:
-   - `GEMINI_API_KEY`: Google Gemini API key
-   - `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY`: Supabase credentials
-   - `DATABASE_URL`: PostgreSQL connection string
-   - `EVOLUTION_API_URL` & `EVOLUTION_API_KEY`: Evolution API URL and API key
-   - `EVOLUTION_INSTANCE_NAME`: Name of your WhatsApp instance
-   - `STORE_OWNER_PHONE`: Normalized E.164 phone number of store owner (e.g. `919550145675`)
-
-4. **Launch Evolution API (Docker):**
+   Fill in `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_DATABASE_URL`, `READONLY_DATABASE_URL`, `STORE_OWNER_PHONE`, `EVOLUTION_API_KEY`, and `WEBHOOK_SECRET`.
+3. **Start Evolution API, Postgres & Redis locally**:
    ```bash
    docker compose -f infra/docker-compose.yml up -d
    ```
-   Open `http://localhost:8080`, scan the QR code to connect WhatsApp, and configure the webhook to `https://your-domain/webhook/billing`.
-
-5. **Start Development Server:**
+4. **Run the Fastify backend**:
    ```bash
    npm run dev
    ```
+5. **Expose local port 3000** (only needed locally if Evolution runs outside Docker or for remote webhooks): point your local Evolution instance webhook to `http://host.docker.internal:3000/webhook/billing` (or your Cloudflare Tunnel URL) with header `x-webhook-secret`.
 
 ---
 
-### Test Drive Cheat Sheet
+### Step 3: Connect Store WhatsApp Account(s)
 
-Send these messages from your authorized `STORE_OWNER_PHONE` to test the full lifecycle:
+1. Open the self-serve onboarding portal in your browser:
+   - **Azure**: `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/onboard`
+   - **Local**: `http://localhost:3000/onboard`
+2. Enter the **Store Name**, **Store Owner WhatsApp Number** (e.g., `919876543210`), and your `ADMIN_API_KEY` (if configured).
+3. Click **Generate WhatsApp QR**.
+4. On your phone: open **WhatsApp → Settings → Linked Devices → Link a Device** and scan the QR code (or enter the displayed 8-digit pairing code).
+5. Once the portal shows **✅ WhatsApp Connected!**, your store is live. Repeat this step for any additional merchant stores.
+
+---
+
+### Step 4: Test Drive Cheat Sheet
+
+Send these messages from the store owner's WhatsApp to the connected number:
 
 | Action / Test Case | WhatsApp Message | Expected Behavior |
 | :--- | :--- | :--- |
-| **New Customer Bill** | `Ramesh 9876543210 2 kg sugar 90, 1 sunflower oil 160 paid` | Draft created, Ramesh registered as new customer, confirmation card dispatched (Total: Rs. 250). |
-| **Vernacular Udhaar Bill** | `Suresh 9123456789 5 bread 200 udhaar` | Extracts items and flags `udhaar` credit status, creating a review draft for Rs. 200. |
-| **Confirm Paid** | `1` or `paid` | Confirms draft as PAID, updates customer ledger, delivers PDF to customer WhatsApp, sends text receipt to owner. |
-| **Confirm Udhaar** | `2` or `udhaar` | Confirms draft as PENDING UDHAAR, updates outstanding debt balance on customer record, delivers PDF. |
-| **Discard Draft** | `3` or `cancel` | Cancels the active draft and confirms cancellation to the owner. |
-| **Walk-in Credit Guardrail** | Send: `2 cold drinks 80`<br>Then reply: `2` | Udhaar blocked: *"⚠️ Cannot assign Udhaar to an anonymous Walk-in Customer. Please provide customer name or phone."* Draft remains active. |
-| **Manager Analytics (English)** | `? Who owes more than 500 rupees?` | Translates to `SELECT`, queries ledger, and returns customer debt breakdown. |
-| **Manager Analytics (Vernacular)**| `Aaj ka total sales kitna hai?` | Translates to `SELECT SUM(total_amount)`, returns today's sales figure. |
-| **Customer Payment Reminder** | `remind Suresh` | Queries Suresh's pending debt and sends a polite reminder directly to his WhatsApp. |
-| **Clean Database Utility** | Terminal: `npm run db:clean` | Truncates `pending_actions`, `bills`, `customers`, resets bill sequence to 1, and clears storage buckets. |
+| **New Customer Bill** | `Ramesh 9876543210 2 kg sugar 90, 1 sunflower oil 160 paid` | Registers Ramesh, creates draft, replies with confirmation card (Total: Rs. 250). |
+| **Vernacular Udhaar Bill** | `Suresh 9123456789 5 bread 200 udhaar` | Extracts items, detects `udhaar`, creates draft for Rs. 200. |
+| **Confirm Paid** | `1` or `paid` | Marks PAID, delivers PDF to customer WhatsApp (or saves silently if no valid phone), sends text confirmation to owner. |
+| **Confirm Udhaar** | `2` or `udhaar` | Marks PENDING UDHAAR, updates customer debt balance, delivers PDF. |
+| **Discard Draft** | `3` or `cancel` | Cancels the active draft. |
+| **Walk-in Udhaar Guardrail** | Send `2 cold drinks 80`, then reply `2` | Blocks Udhaar for anonymous walk-in customer; keeps draft active. |
+| **Manager Analytics** | `? Who owes more than 500 rupees?` or `Aaj ka total sales kitna hai?` | Executes tenant-scoped read-only SQL and replies with formatted summary. |
+| **Payment Reminder** | `remind Suresh` | Fetches Suresh's pending debt and sends a polite reminder to his WhatsApp. |
+| **Reset Test Data (Local)** | `npm run db:clean` | Clears `pending_actions`, `bills`, `customers`, resets sequence, and empties buckets. |
 
 ---
 
 ## Database Schema
 
-Summary of primary Supabase PostgreSQL tables:
+Auto-created on startup when `ADMIN_DATABASE_URL` is configured (`src/db/migrate.ts`):
 
-```sql
--- 1. Customers Table (Patron Ledger)
-CREATE TABLE customers (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name TEXT NOT NULL,
-    phone TEXT UNIQUE NOT NULL,
-    preferred_language TEXT DEFAULT 'en', -- 'en', 'hi', 'te'
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 2. Bills Table (Transaction History)
-CREATE TABLE bills (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    bill_no SERIAL, -- Auto-incrementing human-readable bill number
-    customer_id UUID REFERENCES customers(id) ON DELETE SET NULL,
-    total_amount NUMERIC(12, 2) NOT NULL,
-    items JSONB DEFAULT '[]', -- [{"name": "Sugar", "quantity": 2, "unit": "kg", "unitPrice": 45, "totalPrice": 90}]
-    image_url TEXT,
-    pdf_url TEXT,
-    payment_status TEXT CHECK (payment_status IN ('paid', 'pending', 'cancelled')) DEFAULT 'pending',
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 3. Pending Actions Table (State Machine)
-CREATE TABLE pending_actions (
-    whatsapp_message_id TEXT PRIMARY KEY,
-    bill_data JSONB, -- Draft payload snapshot (items, customer tier, debt)
-    owner_phone TEXT,
-    status TEXT DEFAULT 'awaiting_confirmation', -- 'awaiting_confirmation', 'completed', 'cancelled', 'superseded'
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-```
+- **`tenants`**: `id (UUID PK)`, `store_name`, `instance_name (UNIQUE)`, `owner_phone`, `created_at`
+- **`customers`**: `id (UUID PK)`, `tenant_id (FK -> tenants.id)`, `name`, `phone`, `preferred_language`, `created_at`
+- **`bills`**: `id (UUID PK)`, `tenant_id (FK -> tenants.id)`, `bill_no (SERIAL)`, `customer_id (FK -> customers.id)`, `total_amount`, `items (JSONB)`, `image_url`, `pdf_url`, `payment_status ('paid' | 'pending' | 'cancelled')`, `created_at`
+- **`pending_actions`**: `whatsapp_message_id (PK)`, `tenant_id (FK -> tenants.id)`, `bill_data (JSONB)`, `owner_phone`, `status ('awaiting_confirmation' | 'completed' | 'cancelled' | 'superseded')`, `created_at`
 
 ---
 
@@ -229,31 +195,38 @@ CREATE TABLE pending_actions (
 ```text
 src/
 ├── config/
-│   └── env.ts                     # Zod environment variable schema & validation
+│   └── env.ts                         # Zod environment variable schema & validation
+├── db/
+│   └── migrate.ts                     # Idempotent PostgreSQL schema & Storage bucket setup
 ├── lib/
-│   ├── db-readonly.ts             # Read-only PostgreSQL pool with safety timeouts
-│   ├── evolution.ts               # Evolution API v2 WhatsApp client (text, media, polls)
-│   ├── gemini.ts                  # Gemini 1.5 Flash client with fallbacks & backoff
-│   └── supabase.ts                # Supabase admin client (Service Role)
+│   ├── db-readonly.ts                 # Read-only PostgreSQL pool + URL normalizer
+│   ├── evolution.ts                   # Evolution API v2 WhatsApp client (text, media)
+│   ├── evolution-bootstrap.ts         # Auto-creates Evolution instance & registers webhook
+│   ├── gemini.ts                      # Gemini client with model fallbacks & backoff
+│   ├── security.ts                    # Webhook secret auth, rate limiter, owner/group checks
+│   └── supabase.ts                    # Supabase admin client (Service Role)
 ├── modules/
-│   ├── billing/                   # Multimodal ingestion, extraction & confirmation
-│   │   ├── bridge.ts              # Media binary offloader to Supabase Storage
-│   │   ├── extractor.ts           # Multimodal Gemini bill parser (text, audio, image)
-│   │   ├── routes.ts              # Webhook receiver & confirmation shorthand handler
-│   │   ├── schemas.ts             # Zod validation schemas for bill line items & customer data
-│   │   └── state.ts               # Atomic draft state machine & 3-tier customer CRM
-│   ├── invoicing/                 # Receipts & customer payment reminders
-│   │   ├── pdf-generator.ts       # Branded PDFKit tax receipt generator
-│   │   ├── reminders.ts           # Vernacular customer payment reminder engine
-│   │   └── storage.ts             # Supabase Storage invoice bucket manager
-│   ├── manager/                   # Natural language business analytics
-│   │   ├── executor.ts            # Read-only SQL executor with AST/regex guardrails
-│   │   ├── routes.ts              # Manager query router & authorization
-│   │   ├── schema-context.ts      # PostgreSQL schema context for Gemini prompt
-│   │   └── sql-generator.ts       # Text-to-SQL translation via Gemini 1.5 Flash
-│   └── routing/                   # Unified message classification
-│       └── classifier.ts          # Regex & linguistic intent classifier (Billing vs Manager)
+│   ├── billing/
+│   │   ├── bridge.ts                  # Media binary offloader to Supabase Storage
+│   │   ├── extractor.ts               # Multimodal Gemini bill parser (text, audio, image)
+│   │   ├── routes.ts                  # Webhook receiver, tenant routing & shorthand resolver
+│   │   ├── schemas.ts                 # Zod schemas for extracted bills
+│   │   └── state.ts                   # Atomic draft state machine & 3-tier customer CRM
+│   ├── invoicing/
+│   │   ├── pdf-generator.ts           # Branded PDFKit tax receipt generator
+│   │   ├── reminders.ts               # Vernacular customer payment reminder engine
+│   │   └── storage.ts                 # Supabase Storage invoice bucket uploader
+│   ├── manager/
+│   │   ├── executor.ts                # Read-only SQL executor & WhatsApp formatter
+│   │   ├── routes.ts                  # Manager query execution & authorization
+│   │   ├── schema-context.ts          # PostgreSQL schema context for Gemini
+│   │   └── sql-generator.ts           # Text-to-SQL generator with AST/regex & tenant guardrails
+│   ├── routing/
+│   │   └── classifier.ts              # Unified intent classifier (Billing vs Manager vs Reminder)
+│   └── tenants/
+│       ├── onboard-routes.ts          # Self-serve /onboard QR & pairing code portal
+│       └── service.ts                 # Tenant lookup & provisioning
 ├── types/
-│   └── evolution.ts               # Evolution API webhook payload type definitions
-└── index.ts                       # Fastify application bootstrap & server lifecycle
+│   └── evolution.ts                   # Evolution API webhook payload types
+└── index.ts                           # Fastify server bootstrap & startup lifecycle
 ```

@@ -4,3 +4,4 @@ dist/
 .DS_Store
 *.log
 DEBUG_LOG.md
+private-docs/
