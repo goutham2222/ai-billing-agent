@@ -33,6 +33,9 @@ const envSchema = z.object({
 
   // Store owner phone for notifications/authorizations
   STORE_OWNER_PHONE: z.string().optional(),
+
+  // Shared secret header (x-webhook-secret) to authenticate inbound Evolution webhooks
+  WEBHOOK_SECRET: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { supabase } from '../../lib/supabase.js';
 
 export interface UploadInvoiceResult {
@@ -37,7 +38,8 @@ export async function uploadInvoicePdfToStorage(params: {
   pdfBuffer: Buffer;
 }): Promise<UploadInvoiceResult> {
   const { billId, billNo, pdfBuffer } = params;
-  const fileName = `${billNo}_${Date.now()}.pdf`;
+  const randomSuffix = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  const fileName = `${billNo}_${randomSuffix}.pdf`;
   const storagePath = `bills/${fileName}`;
 
   await ensureInvoicesBucket();

@@ -17,6 +17,11 @@ import {
 } from '../routing/classifier.js';
 import { isAuthorizedManager, executeManagerQuery } from '../manager/routes.js';
 import { handleCustomerReminder } from '../invoicing/reminders.js';
+import {
+  verifyWebhookSecret,
+  isGroupOrBroadcastJid,
+  isAuthorizedOwner,
+} from '../../lib/security.js';
 
 /**
  * Resolves the most recent pending bill action for an owner given a confirmed choice.
@@ -115,6 +120,12 @@ async function processInboundBillingMessage(
 
   const senderPhone = sender ? sender.replace(/[^0-9]/g, '') : (env.STORE_OWNER_PHONE || '');
   const ownerPhone = env.STORE_OWNER_PHONE || senderPhone;
+
+  // Authorization check: only the authorized store owner can create/confirm bills or run commands
+  if (!isAuthorizedOwner(senderPhone)) {
+    log.info({ messageId, senderPhone }, 'Ignoring inbound message from non-owner sender');
+    return;
+  }
 
   // 1. Check for interactive WhatsApp list or button reply events
   const msgAny = messageContent as Record<string, any>;
@@ -401,6 +412,10 @@ export async function billingRoutes(
   _opts: FastifyPluginOptions
 ): Promise<void> {
   fastify.post('/webhook/billing', async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!verifyWebhookSecret(request)) {
+      return reply.code(401).send({ error: 'Unauthorized webhook request' });
+    }
+
     const payload = request.body as EvolutionWebhookPayload;
 
     // Ignore missing payload or status check events
@@ -408,9 +423,9 @@ export async function billingRoutes(
       return reply.code(200).send({ status: 'ignored', reason: 'empty_payload' });
     }
 
-    // Ignore messages sent by the bot itself (echo events)
-    if (payload.data.key?.fromMe) {
-      return reply.code(200).send({ status: 'ignored', reason: 'from_me' });
+    // Ignore messages sent by the bot itself (echo events) or group/broadcast chats
+    if (payload.data.key?.fromMe || isGroupOrBroadcastJid(payload.data.key?.remoteJid)) {
+      return reply.code(200).send({ status: 'ignored', reason: 'from_me_or_group' });
     }
 
     const messageId = payload.data.key?.id || 'unknown';

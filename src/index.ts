@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import { env } from './config/env.js';
+import { InMemoryRateLimiter } from './lib/security.js';
 import { billingRoutes } from './modules/billing/routes.js';
 import { managerRoutes } from './modules/manager/routes.js';
 
@@ -19,6 +20,21 @@ async function bootstrap() {
             }
           : undefined,
     },
+  });
+
+  // Rate limiting on webhook routes (skip /health)
+  const webhookLimiter = new InMemoryRateLimiter(120, 60_000);
+  server.addHook('onRequest', async (request, reply) => {
+    if (!request.url.startsWith('/webhook')) {
+      return;
+    }
+    const clientIp = request.ip || 'unknown';
+    const result = webhookLimiter.isAllowed(clientIp);
+    reply.header('X-RateLimit-Remaining', String(result.remaining));
+    if (!result.allowed) {
+      reply.header('Retry-After', String(result.retryAfterSeconds));
+      return reply.status(429).send({ error: 'Too Many Requests' });
+    }
   });
 
   // Health check endpoint
@@ -59,6 +75,9 @@ async function bootstrap() {
     server.log.info(`🚀 Fastify server listening at ${address}`);
     server.log.info(`📦 Billing Webhook available at: ${address}/webhook/billing`);
     server.log.info(`📊 Manager Webhook available at: ${address}/webhook/manager`);
+    if (env.NODE_ENV === 'production' && !env.WEBHOOK_SECRET) {
+      server.log.warn('⚠️ WEBHOOK_SECRET is not set in production! Webhook endpoints are unauthenticated.');
+    }
   } catch (err) {
     server.log.error(err);
     process.exit(1);

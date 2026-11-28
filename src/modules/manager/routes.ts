@@ -4,19 +4,17 @@ import { env } from '../../config/env.js';
 import { evolution } from '../../lib/evolution.js';
 import { generateSqlFromQuestion } from './sql-generator.js';
 import { executeAndFormatQuery } from './executor.js';
+import {
+  verifyWebhookSecret,
+  isGroupOrBroadcastJid,
+  isAuthorizedOwner,
+} from '../../lib/security.js';
 
 /**
  * Checks whether the sender is authorized to query managerial business intelligence.
  */
 export function isAuthorizedManager(senderPhone: string): boolean {
-  const ownerPhone = env.STORE_OWNER_PHONE ? env.STORE_OWNER_PHONE.replace(/[^0-9]/g, '') : '';
-  if (!ownerPhone) {
-    return true;
-  }
-  const cleanSender = senderPhone.replace(/[^0-9]/g, '');
-  const ownerLast10 = ownerPhone.slice(-10);
-  const senderLast10 = cleanSender.slice(-10);
-  return cleanSender === ownerPhone || (ownerLast10.length === 10 && senderLast10 === ownerLast10);
+  return isAuthorizedOwner(senderPhone);
 }
 
 /**
@@ -125,6 +123,10 @@ export async function managerRoutes(
   _opts: FastifyPluginOptions
 ): Promise<void> {
   fastify.post('/webhook/manager', async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!verifyWebhookSecret(request)) {
+      return reply.code(401).send({ error: 'Unauthorized webhook request' });
+    }
+
     const payload = request.body as EvolutionWebhookPayload;
 
     // Ignore missing payload or status check events
@@ -132,9 +134,9 @@ export async function managerRoutes(
       return reply.code(200).send({ status: 'ignored', reason: 'empty_payload' });
     }
 
-    // Ignore messages sent by the bot itself (echo events)
-    if (payload.data.key?.fromMe) {
-      return reply.code(200).send({ status: 'ignored', reason: 'from_me' });
+    // Ignore messages sent by the bot itself (echo events) or group/broadcast chats
+    if (payload.data.key?.fromMe || isGroupOrBroadcastJid(payload.data.key?.remoteJid)) {
+      return reply.code(200).send({ status: 'ignored', reason: 'from_me_or_group' });
     }
 
     const messageId = payload.data.key?.id || 'unknown';
