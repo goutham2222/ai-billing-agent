@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { env } from './config/env.js';
 import { InMemoryRateLimiter } from './lib/security.js';
 import { runStartupMigrations } from './db/migrate.js';
+import { bootstrapEvolutionOnStartup } from './lib/evolution-bootstrap.js';
 import { billingRoutes } from './modules/billing/routes.js';
 import { managerRoutes } from './modules/manager/routes.js';
 
@@ -86,6 +87,11 @@ async function bootstrap() {
     if (env.NODE_ENV === 'production' && !env.WEBHOOK_SECRET) {
       server.log.warn('⚠️ WEBHOOK_SECRET is not set in production! Webhook endpoints are unauthenticated.');
     }
+
+    // Auto-configure Evolution instance + webhook in background if PUBLIC_BASE_URL is set
+    bootstrapEvolutionOnStartup(server.log).catch((err) => {
+      server.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Evolution bootstrap error');
+    });
   } catch (err) {
     server.log.error(err);
     process.exit(1);

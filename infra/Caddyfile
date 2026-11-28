@@ -1,0 +1,17 @@
+{$PUBLIC_DOMAIN:localhost} {
+	encode gzip
+
+	handle /webhook/* {
+		reverse_proxy app:3000
+	}
+
+	handle /onboard* {
+		reverse_proxy app:3000
+	}
+
+	handle /health {
+		reverse_proxy app:3000
+	}
+
+	respond "AI Billing Agent Gateway" 200
+}

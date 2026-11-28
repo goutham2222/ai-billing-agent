@@ -39,6 +39,9 @@ const envSchema = z.object({
 
   // Shared secret header (x-webhook-secret) to authenticate inbound Evolution webhooks
   WEBHOOK_SECRET: z.string().optional(),
+
+  // Public HTTPS base URL (e.g. https://mybot.eastus.cloudapp.azure.com) for auto-configuring Evolution webhooks
+  PUBLIC_BASE_URL: z.string().url().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
