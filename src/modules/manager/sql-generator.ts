@@ -150,10 +150,15 @@ STRICT INSTRUCTIONS:
  * Converts a manager's natural language question into a sanitized read-only PostgreSQL query.
  */
 export async function generateSqlFromQuestion(
-  question: string
+  question: string,
+  tenantId?: string | null
 ): Promise<SqlGenerationResult> {
+  const tenantRule = tenantId
+    ? `\n8. MULTI-TENANT ISOLATION (MANDATORY): Filter EVERY table queried (customers, bills, pending_actions) with tenant_id = '${tenantId}'.`
+    : '';
+
   const result = await generateStructuredJson<SqlGenerationResult>({
-    systemInstruction: SYSTEM_INSTRUCTION,
+    systemInstruction: `${SYSTEM_INSTRUCTION}${tenantRule}`,
     contents: [
       {
         role: 'user',
@@ -173,6 +178,10 @@ export async function generateSqlFromQuestion(
     throw new Error(
       `Generated SQL failed safety validation: ${validation.reason || 'Unknown guardrail violation'}`
     );
+  }
+
+  if (tenantId && !validation.sanitizedSql.includes(tenantId)) {
+    throw new Error('Generated SQL failed multi-tenant isolation check (missing tenant_id filter)');
   }
 
   return {

@@ -50,10 +50,12 @@ export function isGroupOrBroadcastJid(remoteJid?: string): boolean {
 
 /**
  * Checks whether the normalized sender phone matches the authorized store owner.
- * If STORE_OWNER_PHONE is unset, allows requests (useful only for unconfigured local dev).
+ * Accepts an optional expectedOwnerPhone override (used for multi-tenant stores).
+ * If no owner phone is configured, allows requests (useful only for unconfigured local dev).
  */
-export function isAuthorizedOwner(senderPhone: string): boolean {
-  const ownerPhone = env.STORE_OWNER_PHONE ? env.STORE_OWNER_PHONE.replace(/[^0-9]/g, '') : '';
+export function isAuthorizedOwner(senderPhone: string, expectedOwnerPhone?: string): boolean {
+  const rawOwner = expectedOwnerPhone ?? env.STORE_OWNER_PHONE;
+  const ownerPhone = rawOwner ? rawOwner.replace(/[^0-9]/g, '') : '';
   if (!ownerPhone) {
     return true;
   }

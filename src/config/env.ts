@@ -42,6 +42,9 @@ const envSchema = z.object({
 
   // Public HTTPS base URL (e.g. https://mybot.eastus.cloudapp.azure.com) for auto-configuring Evolution webhooks
   PUBLIC_BASE_URL: z.string().url().optional(),
+
+  // Admin / invite key for protecting the /onboard merchant QR portal
+  ADMIN_API_KEY: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

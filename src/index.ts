@@ -5,6 +5,7 @@ import { runStartupMigrations } from './db/migrate.js';
 import { bootstrapEvolutionOnStartup } from './lib/evolution-bootstrap.js';
 import { billingRoutes } from './modules/billing/routes.js';
 import { managerRoutes } from './modules/manager/routes.js';
+import { onboardRoutes } from './modules/tenants/onboard-routes.js';
 
 async function bootstrap() {
   const server = Fastify({
@@ -55,9 +56,10 @@ async function bootstrap() {
     server.log.error({ err: err instanceof Error ? err.message : String(err) }, 'Startup migration warning');
   }
 
-  // Register Webhook Routes
+  // Register Webhook & Onboarding Routes
   await server.register(billingRoutes);
   await server.register(managerRoutes);
+  await server.register(onboardRoutes);
 
   // Graceful shutdown handling
   const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];

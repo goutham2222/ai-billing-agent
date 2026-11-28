@@ -5,6 +5,7 @@ export interface ReminderParams {
   rawCommand: string;
   ownerPhone: string;
   instance: string;
+  tenantId?: string | null;
 }
 
 export interface ReminderResult {
@@ -29,7 +30,7 @@ export function extractCustomerNameFromReminderCommand(command: string): string 
 export async function handleCustomerReminder(
   params: ReminderParams
 ): Promise<ReminderResult> {
-  const { rawCommand, ownerPhone, instance } = params;
+  const { rawCommand, ownerPhone, instance, tenantId } = params;
   const targetName = extractCustomerNameFromReminderCommand(rawCommand);
 
   if (!targetName || targetName.length < 2) {
@@ -38,12 +39,17 @@ export async function handleCustomerReminder(
     return { success: false, message: errorMsg };
   }
 
-  // 1. Search customer by name in customers table
-  const { data: matchedCustomers, error: custErr } = await supabase
+  // 1. Search customer by name in customers table (scoped by tenant if multi-tenant)
+  let custQuery = supabase
     .from('customers')
     .select('id, name, phone, preferred_language')
-    .ilike('name', `%${targetName}%`)
-    .limit(5);
+    .ilike('name', `%${targetName}%`);
+
+  if (tenantId) {
+    custQuery = custQuery.eq('tenant_id', tenantId);
+  }
+
+  const { data: matchedCustomers, error: custErr } = await custQuery.limit(5);
 
   if (custErr || !matchedCustomers || matchedCustomers.length === 0) {
     const notFoundMsg = `⚠️ No customer found matching "*${targetName}*". Please verify the customer name.`;

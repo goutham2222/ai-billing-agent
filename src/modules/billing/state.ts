@@ -81,10 +81,14 @@ export function isValidDeliverablePhone(phone?: string): boolean {
 /**
  * Safely sends a WhatsApp text message without throwing if the number is offline/invalid.
  */
-async function safeSendTextMessage(phone: string, text: string): Promise<void> {
+async function safeSendTextMessage(
+  phone: string,
+  text: string,
+  instance = env.BILLING_INSTANCE_NAME
+): Promise<void> {
   try {
     if (phone) {
-      await evolution.sendTextMessage(env.BILLING_INSTANCE_NAME, phone, text);
+      await evolution.sendTextMessage(instance, phone, text);
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -92,17 +96,14 @@ async function safeSendTextMessage(phone: string, text: string): Promise<void> {
   }
 }
 
-/**
- * Persists customer, creates a draft bill, and records a pending action
- * in Supabase for human-in-the-loop WhatsApp confirmation.
- */
 export async function createDraftAndPendingAction(params: {
   extractedBill: ExtractedBill;
   mediaUrl?: string;
   rawMessageId: string;
   ownerPhone: string;
+  tenantId?: string | null;
 }): Promise<DraftAndPendingResult> {
-  const { extractedBill, mediaUrl, rawMessageId, ownerPhone } = params;
+  const { extractedBill, mediaUrl, rawMessageId, ownerPhone, tenantId = null } = params;
 
   // 1. Determine Customer Tier and Identifiers
   const rawCustomerName = extractedBill.customer.name?.trim() || '';
@@ -132,12 +133,14 @@ export async function createDraftAndPendingAction(params: {
   if (!hasIdentifier) {
     // Tier 3: Walk-in Customer (Anonymous - zero identifiers provided)
     let walkinCust: { id: string; name: string; phone: string } | null = null;
-    const { data: existingWalkin } = await supabase
+    let walkinQuery = supabase
       .from('customers')
       .select('id, name, phone')
-      .eq('name', 'Walk-in Customer')
-      .limit(1)
-      .maybeSingle();
+      .eq('name', 'Walk-in Customer');
+    if (tenantId) {
+      walkinQuery = walkinQuery.eq('tenant_id', tenantId);
+    }
+    const { data: existingWalkin } = await walkinQuery.limit(1).maybeSingle();
 
     if (existingWalkin) {
       walkinCust = existingWalkin;
@@ -146,6 +149,7 @@ export async function createDraftAndPendingAction(params: {
       const { data: newWalkin, error: insertWalkinErr } = await supabase
         .from('customers')
         .insert({
+          tenant_id: tenantId,
           name: 'Walk-in Customer',
           phone: fallbackPhone,
           preferred_language: 'en',
@@ -174,6 +178,9 @@ export async function createDraftAndPendingAction(params: {
     if (hasValidPhone) {
       const last10 = normalizedPhone.slice(-10);
       let phoneQuery = supabase.from('customers').select('id, name, phone');
+      if (tenantId) {
+        phoneQuery = phoneQuery.eq('tenant_id', tenantId);
+      }
 
       if (last10.length === 10) {
         phoneQuery = phoneQuery.or(`phone.eq.${normalizedPhone},phone.ilike.%${last10}`);
@@ -189,12 +196,14 @@ export async function createDraftAndPendingAction(params: {
 
     // 1b. Try lookup by name (case-insensitive ILIKE) if not found by phone and name provided
     if (!existingCust && hasNamedIdentifier) {
-      const { data: byName, error: nameErr } = await supabase
+      let nameQuery = supabase
         .from('customers')
         .select('id, name, phone')
-        .ilike('name', rawCustomerName)
-        .limit(1)
-        .maybeSingle();
+        .ilike('name', rawCustomerName);
+      if (tenantId) {
+        nameQuery = nameQuery.eq('tenant_id', tenantId);
+      }
+      const { data: byName, error: nameErr } = await nameQuery.limit(1).maybeSingle();
 
       if (!nameErr && byName) {
         existingCust = byName;
@@ -242,6 +251,7 @@ export async function createDraftAndPendingAction(params: {
       const { data: newCustomer, error: insertCustErr } = await supabase
         .from('customers')
         .insert({
+          tenant_id: tenantId,
           name: customerName,
           phone: customerPhone,
           preferred_language: preferredLang,
@@ -267,6 +277,7 @@ export async function createDraftAndPendingAction(params: {
   const { data: newBill, error: billErr } = await supabase
     .from('bills')
     .insert({
+      tenant_id: tenantId,
       customer_id: customer.id,
       total_amount: extractedBill.totalAmount,
       items: extractedBill.items,
@@ -320,6 +331,7 @@ export async function createDraftAndPendingAction(params: {
     .from('pending_actions')
     .insert({
       whatsapp_message_id: rawMessageId,
+      tenant_id: tenantId,
       bill_data: billData,
       owner_phone: ownerPhone,
       status: 'awaiting_confirmation',
@@ -348,8 +360,16 @@ export async function sendConfirmationList(params: {
   pendingActionId: string;
   extractedBill: ExtractedBill;
   customerInfo?: CustomerCardInfo;
+  instance?: string;
 }): Promise<unknown> {
-  const { ownerPhone, bill, pendingActionId: _pendingActionId, extractedBill, customerInfo } = params;
+  const {
+    ownerPhone,
+    bill,
+    pendingActionId: _pendingActionId,
+    extractedBill,
+    customerInfo,
+    instance = env.BILLING_INSTANCE_NAME,
+  } = params;
   const customerName = customerInfo?.name || extractedBill.customer.name?.trim() || 'Walk-in Customer';
   const tier = customerInfo?.tier || (extractedBill.customer.name && extractedBill.customer.name.toLowerCase() !== 'walk-in customer' ? 'existing' : 'walkin');
   const outstandingDebt = customerInfo?.outstandingDebt ?? 0;
@@ -414,7 +434,7 @@ export async function sendConfirmationList(params: {
     '• *3* (or *cancel* / *reject* / *discard*) ➔ Discard Draft',
   ].join('\n');
 
-  await safeSendTextMessage(ownerPhone, cardText);
+  await safeSendTextMessage(ownerPhone, cardText, instance);
   return { success: true };
 }
 
@@ -436,6 +456,7 @@ async function generateAndSendInvoice(params: {
   items: unknown;
   paymentStatus: 'paid' | 'pending';
   ownerPhone: string;
+  instance?: string;
 }): Promise<void> {
   const {
     billId,
@@ -446,6 +467,7 @@ async function generateAndSendInvoice(params: {
     items,
     paymentStatus,
     ownerPhone: _ownerPhone,
+    instance = env.BILLING_INSTANCE_NAME,
   } = params;
 
   // Zero-amount guardrail: Never generate or dispatch PDF invoices if total_amount <= 0
@@ -491,7 +513,7 @@ async function generateAndSendInvoice(params: {
           : `🧾 *Invoice ${cleanBillNo}*\nDear ${customerName}, here is your invoice for Rs. ${totalAmount} recorded as Pending Udhaar. Thank you!`;
 
       try {
-        await evolution.sendMedia(env.BILLING_INSTANCE_NAME, {
+        await evolution.sendMedia(instance, {
           number: cleanCustomerPhone,
           mediatype: 'document',
           mimetype: 'application/pdf',
@@ -501,7 +523,7 @@ async function generateAndSendInvoice(params: {
         });
       } catch (sendErr: unknown) {
         try {
-          await evolution.sendMedia(env.BILLING_INSTANCE_NAME, {
+          await evolution.sendMedia(instance, {
             number: cleanCustomerPhone,
             mediatype: 'document',
             mimetype: 'application/pdf',
@@ -531,8 +553,9 @@ async function generateAndSendInvoice(params: {
 export async function handleButtonConfirmation(params: {
   selectedButtonId: string;
   senderPhone: string;
+  instance?: string;
 }): Promise<{ success: boolean; message: string }> {
-  const { selectedButtonId, senderPhone } = params;
+  const { selectedButtonId, senderPhone, instance = env.BILLING_INSTANCE_NAME } = params;
 
   // Match pattern: action_(paid|pending|reject)_(actionId)
   const match = selectedButtonId.match(/^action_(paid|pending|reject)_(.+)$/);
@@ -630,7 +653,7 @@ export async function handleButtonConfirmation(params: {
       confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). PDF saved to records.`;
     }
 
-    await safeSendTextMessage(senderPhone, confirmationText);
+    await safeSendTextMessage(senderPhone, confirmationText, instance);
 
     // Stage 5 Hook: Trigger PDF generation & WhatsApp dispatch if totalAmount > 0
     if (billId && totalAmount > 0) {
@@ -644,6 +667,7 @@ export async function handleButtonConfirmation(params: {
           items: billData.items,
           paymentStatus: 'paid',
           ownerPhone: senderPhone,
+          instance,
         }).catch((err) => console.error('[Invoice Background Hook Error]:', err));
       });
     }
@@ -681,7 +705,7 @@ export async function handleButtonConfirmation(params: {
       confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). PDF saved to records.`;
     }
 
-    await safeSendTextMessage(senderPhone, confirmationText);
+    await safeSendTextMessage(senderPhone, confirmationText, instance);
 
     // Stage 5 Hook: Trigger PDF generation & WhatsApp dispatch if totalAmount > 0
     if (billId && totalAmount > 0) {
@@ -695,6 +719,7 @@ export async function handleButtonConfirmation(params: {
           items: billData.items,
           paymentStatus: 'pending',
           ownerPhone: senderPhone,
+          instance,
         }).catch((err) => console.error('[Invoice Background Hook Error]:', err));
       });
     }
@@ -724,7 +749,7 @@ export async function handleButtonConfirmation(params: {
       .eq('whatsapp_message_id', pendingActionId);
 
     const confirmationText = `❌ *Bill ${billNo} CANCELLED*\nThe draft bill for ${customerName} (₹${totalAmount}) has been cancelled.`;
-    await safeSendTextMessage(senderPhone, confirmationText);
+    await safeSendTextMessage(senderPhone, confirmationText, instance);
     return { success: true, message: confirmationText };
   }
 

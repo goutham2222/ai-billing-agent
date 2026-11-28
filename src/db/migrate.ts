@@ -5,16 +5,26 @@ import { supabase } from '../lib/supabase.js';
 import { normalizeDatabaseUrl } from '../lib/db-readonly.js';
 
 const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS public.tenants (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_name TEXT NOT NULL,
+  instance_name TEXT UNIQUE NOT NULL,
+  owner_phone TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS public.customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  phone TEXT UNIQUE NOT NULL,
+  phone TEXT NOT NULL,
   preferred_language TEXT DEFAULT 'en',
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.bills (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE,
   bill_no SERIAL,
   customer_id UUID REFERENCES public.customers(id) ON DELETE SET NULL,
   total_amount NUMERIC(12, 2) NOT NULL,
@@ -27,14 +37,22 @@ CREATE TABLE IF NOT EXISTS public.bills (
 
 CREATE TABLE IF NOT EXISTS public.pending_actions (
   whatsapp_message_id TEXT PRIMARY KEY,
+  tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE,
   bill_data JSONB,
   owner_phone TEXT,
   status TEXT DEFAULT 'awaiting_confirmation',
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
+ALTER TABLE public.bills ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
+ALTER TABLE public.pending_actions ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+CREATE INDEX IF NOT EXISTS idx_customers_tenant ON public.customers (tenant_id);
 CREATE INDEX IF NOT EXISTS idx_bills_customer_status ON public.bills (customer_id, payment_status);
+CREATE INDEX IF NOT EXISTS idx_bills_tenant_customer_status ON public.bills (tenant_id, customer_id, payment_status);
 CREATE INDEX IF NOT EXISTS idx_pending_actions_status_created ON public.pending_actions (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pending_actions_tenant_status ON public.pending_actions (tenant_id, status, created_at DESC);
 `;
 
 async function ensureStorageBuckets(log?: FastifyBaseLogger): Promise<void> {

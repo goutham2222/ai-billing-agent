@@ -25,15 +25,16 @@ export async function executeManagerQuery(params: {
   question: string;
   senderPhone: string;
   instance: string;
+  tenantId?: string | null;
   log?: FastifyInstance['log'];
 }): Promise<void> {
-  const { question, senderPhone, instance, log } = params;
+  const { question, senderPhone, instance, tenantId, log } = params;
 
   try {
-    log?.info({ senderPhone, question }, '🔍 Processing manager analytics query...');
+    log?.info({ senderPhone, question, tenantId }, '🔍 Processing manager analytics query...');
 
     // 1. Generate sanitized read-only SQL via Gemini
-    const { sql, explanation } = await generateSqlFromQuestion(question);
+    const { sql, explanation } = await generateSqlFromQuestion(question, tenantId);
     log?.info({ sql, explanation }, '⚡ Generated safe SQL query');
 
     // 2. Execute query & format natural response
