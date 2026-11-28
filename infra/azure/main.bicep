@@ -8,13 +8,13 @@
 ])
 param location string = 'eastus'
 
-@description('VM size (2 vCPU fits under the 4 vCPU Azure for Students quota)')
+@description('VM size (2 vCPU unrestricted SKUs for Azure for Students)')
 @allowed([
-  'Standard_B2als_v2'
-  'Standard_B2s'
-  'Standard_B2ats_v2'
+  'Standard_D2ls_v7'
+  'Standard_D2s_v7'
+  'Standard_D2s_v4'
 ])
-param vmSize string = 'Standard_B2als_v2'
+param vmSize string = 'Standard_D2ls_v7'
 
 @description('Unique DNS label prefix for <prefix>.<region>.cloudapp.azure.com')
 param dnsLabelPrefix string
