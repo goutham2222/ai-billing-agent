@@ -9,6 +9,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
+    "db:migrate": "tsx src/db/migrate.ts",
     "db:clean": "tsx scripts/clean-slate.ts"
   },
   "keywords": [

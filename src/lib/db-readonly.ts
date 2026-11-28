@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
  * Normalizes PostgreSQL connection string by handling bracketed passwords
  * and properly encoding special URI characters.
  */
-function normalizeDatabaseUrl(rawUrl: string): string {
+export function normalizeDatabaseUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.password) {

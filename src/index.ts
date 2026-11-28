@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { env } from './config/env.js';
 import { InMemoryRateLimiter } from './lib/security.js';
+import { runStartupMigrations } from './db/migrate.js';
 import { billingRoutes } from './modules/billing/routes.js';
 import { managerRoutes } from './modules/manager/routes.js';
 
@@ -45,6 +46,13 @@ async function bootstrap() {
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Run idempotent bucket & schema checks on boot
+  try {
+    await runStartupMigrations(server.log);
+  } catch (err) {
+    server.log.error({ err: err instanceof Error ? err.message : String(err) }, 'Startup migration warning');
+  }
 
   // Register Webhook Routes
   await server.register(billingRoutes);
