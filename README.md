@@ -112,7 +112,7 @@ Use this path to deploy the entire stack (Fastify + Evolution API + Postgres + R
 1. Click **Deploy to Azure** above (or run `az deployment group create --resource-group <rg> --template-file infra/azure/main.bicep`).
 2. Fill in the template parameters:
    - **Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
-   - **VM Size**: Keep `Standard_D2ls_v7` (2 vCPU / 4 GB RAM, verified unrestricted on Azure for Students; if unavailable in a region, pick `Standard_D2s_v7` or `Standard_D2s_v4`).
+   - **VM Size**: Keep `Standard_D2s_v4` (2 vCPU / 8 GB RAM, verified active quota on Azure for Students; alternatives: `Standard_D2as_v4` or `Standard_B2s_v2`).
    - **DNS Label Prefix**: Any unique lowercase name (e.g., `my-kirana-bot`). Your HTTPS URL becomes `https://my-kirana-bot.eastus.cloudapp.azure.com`.
    - **SSH Public Key**: Paste your `~/.ssh/id_ed25519.pub` (or `id_rsa.pub`).
    - **Secrets**: Enter `geminiApiKey`, `supabaseUrl`, `supabaseServiceRoleKey`, `adminDatabaseUrl`, `readonlyDatabaseUrl`, `storeOwnerPhone`, and strong random strings for `evolutionApiKey`, `webhookSecret`, `adminApiKey`, and `postgresPassword`.

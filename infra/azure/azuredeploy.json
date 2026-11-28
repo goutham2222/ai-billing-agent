@@ -10,9 +10,9 @@
     },
     "vmSize": {
       "type": "string",
-      "defaultValue": "Standard_D2ls_v7",
-      "allowedValues": ["Standard_D2ls_v7", "Standard_D2s_v7", "Standard_D2s_v4"],
-      "metadata": { "description": "VM size (2 vCPU unrestricted SKUs for Azure for Students)" }
+      "defaultValue": "Standard_D2s_v4",
+      "allowedValues": ["Standard_D2s_v4", "Standard_D2as_v4", "Standard_B2s_v2"],
+      "metadata": { "description": "VM size (2 vCPU SKUs with active quota on Azure for Students)" }
     },
     "dnsLabelPrefix": {
       "type": "string",
