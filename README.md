@@ -110,7 +110,7 @@ Create a free project on [Supabase](https://supabase.com) (leave all scaling add
 | `ADMIN_DATABASE_URL` | Supabase → **Connect** → **Direct Connection string** → **Shared pooler** | Port `5432` IPv4 pooler; remove `[` `]` around password |
 | `READONLY_DATABASE_URL` | Same Shared Pooler URI using `readonly_user` | See Step 3 below |
 | `GEMINI_API_KEY` | [aistudio.google.com](https://aistudio.google.com) → **Get API key** | Gemini API key |
-| `STORE_OWNER_PHONE` | Your personal WhatsApp number | Include country code, digits only (e.g. `919550145675`) |
+| `STORE_OWNER_PHONE` | Your personal WhatsApp number | Include country code, digits only (e.g. `919876543210`) |
 | `ADMIN_API_KEY` | Self-generated random string | Protects `/onboard` portal; auto-generated if left blank during Azure deploy |
 | `WEBHOOK_SECRET` | Self-generated random string | Authenticates Evolution webhooks; auto-generated if left blank |
 | `EVOLUTION_API_KEY` | Self-generated random string | Internal gateway key; auto-generated if left blank |
@@ -205,7 +205,7 @@ npm run dev
 2. Open the onboarding portal:
    - Azure: `https://<your-azure-host>/onboard`
    - Local: `http://localhost:3000/onboard`
-3. Fill in **Store Name**, **Store Owner WhatsApp Number** (the merchant's personal WhatsApp, e.g. `919550145675`), and **Invite / Admin Key** (`ADMIN_API_KEY`), then click **Generate WhatsApp QR**.
+3. Fill in **Store Name**, **Store Owner WhatsApp Number** (the merchant's personal WhatsApp, e.g. `919876543210`), and **Invite / Admin Key** (`ADMIN_API_KEY`), then click **Generate WhatsApp QR**.
 4. On the **bot phone**, open **WhatsApp → Settings → Linked Devices → Link a Device** and scan the QR code.
 
 ---
