@@ -116,14 +116,29 @@ Use this path to deploy the entire stack (Fastify + Evolution API + Postgres + R
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgoutham2222%2Fai-billing-agent%2Fmain%2Finfra%2Fazure%2Fazuredeploy.json)
 
-1. Click **Deploy to Azure** above (or run `az group create --name ai-billing-rg --location eastus && az deployment group create --resource-group ai-billing-rg --template-file infra/azure/main.bicep`).
+1. Click **Deploy to Azure** above (or deploy via Azure CLI):
+   ```bash
+   az group create --name ai-billing-rg --location eastus
+   az deployment group create --resource-group ai-billing-rg --template-file infra/azure/main.bicep
+   ```
 2. Fill in the template parameters:
    - **Resource group**: If none exists yet, click **Create new** right below the dropdown (e.g., `ai-billing-rg`).
    - **Region / Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
    - **VM Size**: Keep `Standard_D2s_v4` (2 vCPU / 8 GB RAM, verified active quota on Azure for Students; alternatives: `Standard_D2as_v4` or `Standard_B2s_v2`).
    - **DNS Label Prefix**: Any unique lowercase name (e.g., `my-kirana-bot`). Your HTTPS URL becomes `https://my-kirana-bot.eastus.cloudapp.azure.com`.
-   - **SSH Public Key**: Run `cat ~/.ssh/id_ed25519.pub` (or `pbcopy < ~/.ssh/id_ed25519.pub` on macOS) and paste the output. If you don't have one yet, generate it first with `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519`.
-   - **Secrets**: Enter `geminiApiKey`, `supabaseUrl`, `supabaseServiceRoleKey`, `adminDatabaseUrl`, `readonlyDatabaseUrl`, `storeOwnerPhone`, and strong random strings for `evolutionApiKey`, `webhookSecret`, `adminApiKey`, and `postgresPassword`.
+   - **SSH Public Key**: Copy your existing public key (or generate one if missing):
+     ```bash
+     # Print public key (or on macOS copy directly to clipboard with: pbcopy < ~/.ssh/id_ed25519.pub)
+     cat ~/.ssh/id_ed25519.pub
+
+     # Only if you do NOT have an SSH key yet:
+     ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+     ```
+   - **Secrets**: Enter `geminiApiKey`, `supabaseUrl`, `supabaseServiceRoleKey`, `adminDatabaseUrl`, `readonlyDatabaseUrl`, `storeOwnerPhone`, and strong random strings for `evolutionApiKey`, `webhookSecret`, `adminApiKey`, and `postgresPassword`:
+     ```bash
+     # Generate a random secret (run once per secret field)
+     openssl rand -hex 24
+     ```
 3. Wait ~3–4 minutes for `cloud-init` to install Docker, build the app, and obtain a Let's Encrypt TLS certificate via Caddy.
 4. Verify the server is live by visiting `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/health`.
 5. **Proceed directly to Step 3 (Connect WhatsApp).**
