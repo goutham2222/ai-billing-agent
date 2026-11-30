@@ -122,7 +122,7 @@ Use this path to deploy the entire stack (Fastify + Evolution API + Postgres + R
    - **Region / Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
    - **VM Size**: Keep `Standard_D2s_v4` (2 vCPU / 8 GB RAM, verified active quota on Azure for Students; alternatives: `Standard_D2as_v4` or `Standard_B2s_v2`).
    - **DNS Label Prefix**: Any unique lowercase name (e.g., `my-kirana-bot`). Your HTTPS URL becomes `https://my-kirana-bot.eastus.cloudapp.azure.com`.
-   - **SSH Public Key**: Paste your `~/.ssh/id_ed25519.pub` (or `id_rsa.pub`).
+   - **SSH Public Key**: Run `cat ~/.ssh/id_ed25519.pub` (or `pbcopy < ~/.ssh/id_ed25519.pub` on macOS) and paste the output. If you don't have one yet, generate it first with `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519`.
    - **Secrets**: Enter `geminiApiKey`, `supabaseUrl`, `supabaseServiceRoleKey`, `adminDatabaseUrl`, `readonlyDatabaseUrl`, `storeOwnerPhone`, and strong random strings for `evolutionApiKey`, `webhookSecret`, `adminApiKey`, and `postgresPassword`.
 3. Wait ~3–4 minutes for `cloud-init` to install Docker, build the app, and obtain a Let's Encrypt TLS certificate via Caddy.
 4. Verify the server is live by visiting `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/health`.
