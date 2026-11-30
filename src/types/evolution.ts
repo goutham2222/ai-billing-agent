@@ -1,5 +1,7 @@
 export interface EvolutionMessageKey {
   remoteJid: string;
+  remoteJidAlt?: string;
+  addressingMode?: string;
   fromMe: boolean;
   id: string;
   participant?: string;

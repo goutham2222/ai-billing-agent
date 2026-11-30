@@ -37,6 +37,22 @@ export function verifyWebhookSecret(request: FastifyRequest): boolean {
 }
 
 /**
+ * Extracts the real numeric phone number from an Evolution message key,
+ * preferring `remoteJidAlt` when WhatsApp uses `@lid` addressing mode.
+ */
+export function extractSenderPhone(key?: {
+  remoteJid?: string;
+  remoteJidAlt?: string;
+}): string {
+  if (!key) return '';
+  const jid =
+    key.remoteJid?.endsWith('@lid') && key.remoteJidAlt
+      ? key.remoteJidAlt
+      : key.remoteJid || key.remoteJidAlt || '';
+  return jid.replace(/[^0-9]/g, '');
+}
+
+/**
  * Checks whether a WhatsApp remoteJid belongs to a group chat or broadcast/status feed.
  */
 export function isGroupOrBroadcastJid(remoteJid?: string): boolean {

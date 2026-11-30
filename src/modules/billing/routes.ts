@@ -20,6 +20,7 @@ import {
   verifyWebhookSecret,
   isGroupOrBroadcastJid,
   isAuthorizedOwner,
+  extractSenderPhone,
 } from '../../lib/security.js';
 import { resolveTenantByInstance } from '../tenants/service.js';
 
@@ -134,7 +135,8 @@ async function processInboundBillingMessage(
     return;
   }
 
-  const senderPhone = sender ? sender.replace(/[^0-9]/g, '') : tenant.ownerPhone;
+  const extractedPhone = extractSenderPhone(data?.key);
+  const senderPhone = extractedPhone || tenant.ownerPhone;
   const ownerPhone = tenant.ownerPhone || senderPhone;
 
   // Authorization check: only the authorized store owner can create/confirm bills or run commands

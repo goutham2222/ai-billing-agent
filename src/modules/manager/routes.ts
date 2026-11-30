@@ -8,6 +8,7 @@ import {
   verifyWebhookSecret,
   isGroupOrBroadcastJid,
   isAuthorizedOwner,
+  extractSenderPhone,
 } from '../../lib/security.js';
 
 /**
@@ -72,14 +73,13 @@ async function processInboundManagerMessage(
 ): Promise<void> {
   const { instance, data } = payload;
   const messageId = data?.key?.id || `msg-${Date.now()}`;
-  const sender = data?.key?.remoteJid;
   const messageContent = data?.message;
 
   if (!messageContent) {
     return;
   }
 
-  const senderPhone = sender ? sender.replace(/[^0-9]/g, '') : '';
+  const senderPhone = extractSenderPhone(data?.key);
 
   // 1. Authorization: Only allow registered store owner to query manager bot
   if (!isAuthorizedManager(senderPhone)) {
