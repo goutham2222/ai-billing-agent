@@ -111,7 +111,7 @@ runcmd:
     POSTGRES_DB=evolution
     EOF
   - chmod 600 /opt/ai-billing-agent/.env
-  - cd /opt/ai-billing-agent && docker compose -f infra/docker-compose.prod.yml up -d --build
+  - cd /opt/ai-billing-agent && docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build
 '''
 
 resource nsg 'Microsoft.Network/networkSecurityGroups@2023-09-01' = {
