@@ -10,7 +10,8 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:clean": "tsx scripts/clean-slate.ts"
+    "db:clean": "tsx scripts/clean-slate.ts",
+    "deploy:azure": "tsx scripts/deploy-azure.ts"
   },
   "keywords": [
     "whatsapp",
