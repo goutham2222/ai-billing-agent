@@ -92,16 +92,19 @@ flowchart TD
 
 ### Step 1: Prepare External Accounts (Required for Both Cloud & Local)
 
-1. **Supabase Project**:
+1. **Supabase Project** (Free Plan is sufficient — leave all scaling add-ons, Read Replicas, Auth, Edge Functions, and Realtime **OFF**; merchants do **not** need Supabase Auth accounts):
    - Create a free project at [supabase.com](https://supabase.com).
-   - Go to **Project Settings → API** and copy:
-     - `SUPABASE_URL`
-     - `SUPABASE_SERVICE_ROLE_KEY`
-   - Go to **Project Settings → Database** and copy the direct PostgreSQL connection string (`ADMIN_DATABASE_URL`).
-   - *(Recommended for Production)* Run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) in the Supabase SQL Editor to create a restricted `readonly_user`, and note that connection string as `READONLY_DATABASE_URL`. (If you skip this, you can temporarily use your standard connection string for `READONLY_DATABASE_URL`; the app still enforces `SET TRANSACTION READ ONLY` per session.)
-   - **No manual table or bucket creation is needed**: the backend automatically creates `tenants`, `customers`, `bills`, `pending_actions`, and the `billing-media` + `invoices` storage buckets on first boot when `ADMIN_DATABASE_URL` is provided.
+   - Click **`Connect`** in the top bar of your Supabase project:
+     - **API Credentials (`Connect → Server`)**:
+       - Copy `SUPABASE_URL` (`https://<ref>.supabase.co`).
+       - Copy **`SUPABASE_SECRET_KEY`** (`sb_secret_...`) as your `SUPABASE_SERVICE_ROLE_KEY`. *(Never use `SUPABASE_PUBLISHABLE_KEY`. If using the older Project Settings → API Keys view, open the **Legacy anon, service_role API keys** tab and reveal `service_role`.)*
+     - **Database Connection String (`Connect → Direct Connection string` → `Shared pooler`)**:
+       - Copy the **Shared pooler** URI (`postgresql://postgres.<ref>:[YOUR-PASSWORD]@aws-1-...pooler.supabase.com:5432/postgres`) — this IPv4 pooler is required for Azure VMs and Docker.
+       - Replace `[YOUR-PASSWORD]` with your database password (or click **Reset database password**) $\rightarrow$ this is **`ADMIN_DATABASE_URL`**.
+   - *(Recommended for Production)* Run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) in the Supabase **SQL Editor** to create a restricted `readonly_user`, then copy that same Shared Pooler URI and swap `postgres.<ref>` with `readonly_user.<ref>` and your chosen password $\rightarrow$ **`READONLY_DATABASE_URL`**. (If you skip this, you can reuse `ADMIN_DATABASE_URL` as `READONLY_DATABASE_URL`; the app still enforces `SET TRANSACTION READ ONLY` per session.)
+   - **No manual table or bucket creation is needed**: when `ADMIN_DATABASE_URL` is provided, the backend automatically creates `tenants`, `customers`, `bills`, `pending_actions`, and the `billing-media` + `invoices` storage buckets on first boot.
 2. **Google Gemini API Key**:
-   - Generate an API key at [aistudio.google.com](https://aistudio.google.com).
+   - Go to [aistudio.google.com](https://aistudio.google.com) → **Get API key** → **Create API key**.
 
 ---
 
@@ -158,9 +161,12 @@ Use this path **only** if running on your laptop.
 1. Open the self-serve onboarding portal in your browser:
    - **Azure**: `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/onboard`
    - **Local**: `http://localhost:3000/onboard`
-2. Enter the **Store Name**, **Store Owner WhatsApp Number** (e.g., `919876543210`), and your `ADMIN_API_KEY` (if configured).
+2. Fill in the form:
+   - **Store Name**: e.g., `RR Agencies`
+   - **Store Owner WhatsApp Number**: The **merchant's personal WhatsApp number** with country code (e.g., `919550145675`). This authorizes who can send bills, confirm `1`/`2`/`3`, and run analytics.
+   - **Invite / Admin Key**: Your `ADMIN_API_KEY` (if configured).
 3. Click **Generate WhatsApp QR**.
-4. On your phone: open **WhatsApp → Settings → Linked Devices → Link a Device** and scan the QR code (or enter the displayed 8-digit pairing code).
+4. On the **bot phone** (the dedicated WhatsApp number acting as your store assistant): open **WhatsApp → Settings → Linked Devices → Link a Device** and scan the QR code (or enter the displayed 8-digit pairing code).
 5. Once the portal shows **✅ WhatsApp Connected!**, your store is live. Repeat this step for any additional merchant stores.
 
 ---
