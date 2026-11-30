@@ -86,122 +86,139 @@ flowchart TD
 
 ## Step-by-Step Setup & Deployment Guide
 
-### Prerequisites (Local Development Only)
-- **Node.js 22+**: Required by `@supabase/supabase-js` for native `WebSocket` support (`Dockerfile` uses `node:22-alpine`).
-- **Docker & Docker Compose**: If running Evolution API locally.
+### Step 1: Clone & Create `.env`
 
-### Step 1: Prepare External Accounts (Required for Both Cloud & Local)
+```bash
+git clone https://github.com/goutham2222/ai-billing-agent.git
+cd ai-billing-agent
+cp .env.example .env
+npm install
+```
 
-1. **Supabase Project** (Free Plan is sufficient — leave all scaling add-ons, Read Replicas, Auth, Edge Functions, and Realtime **OFF**; merchants do **not** need Supabase Auth accounts):
-   - Create a free project at [supabase.com](https://supabase.com).
-   - Click **`Connect`** in the top bar of your Supabase project:
-     - **API Credentials (`Connect → Server`)**:
-       - Copy `SUPABASE_URL` (`https://<ref>.supabase.co`).
-       - Copy **`SUPABASE_SECRET_KEY`** (`sb_secret_...`) as your `SUPABASE_SERVICE_ROLE_KEY`. *(Never use `SUPABASE_PUBLISHABLE_KEY`. If using the older Project Settings → API Keys view, open the **Legacy anon, service_role API keys** tab and reveal `service_role`.)*
-     - **Database Connection String (`Connect → Direct Connection string` → `Shared pooler`)**:
-       - Copy the **Shared pooler** URI (`postgresql://postgres.<ref>:[YOUR-PASSWORD]@aws-1-...pooler.supabase.com:5432/postgres`) — this IPv4 pooler is required for Azure VMs and Docker.
-       - Replace `[YOUR-PASSWORD]` with your database password (or click **Reset database password**) $\rightarrow$ this is **`ADMIN_DATABASE_URL`**.
-   - *(Recommended for Production)* Run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) in the Supabase **SQL Editor** to create a restricted `readonly_user`, then copy that same Shared Pooler URI and swap `postgres.<ref>` with `readonly_user.<ref>` and your chosen password $\rightarrow$ **`READONLY_DATABASE_URL`**. (If you skip this, you can reuse `ADMIN_DATABASE_URL` as `READONLY_DATABASE_URL`; the app still enforces `SET TRANSACTION READ ONLY` per session.)
-   - **No manual table or bucket creation is needed**: when `ADMIN_DATABASE_URL` is provided, the backend automatically creates `tenants`, `customers`, `bills`, `pending_actions`, and the `billing-media` + `invoices` storage buckets on first boot.
-2. **Google Gemini API Key**:
-   - Go to [aistudio.google.com](https://aistudio.google.com) → **Get API key** → **Create API key**.
+> Never put real credentials in `.env.example`—always fill them into `.env` (gitignored).
 
 ---
 
-### Step 2: Choose Your Deployment Path
+### Step 2: Gather Credentials & Fill `.env`
 
-#### Option A: 1-Click Cloud Deploy on Azure (Recommended — No Tunnel Needed)
+Create a free project on [Supabase](https://supabase.com) (leave all scaling add-ons, Auth, Edge Functions, and Realtime **OFF**—merchants do not need Supabase Auth accounts).
 
-Use this path to deploy the entire stack (Fastify + Evolution API + Postgres + Redis + Caddy HTTPS) onto an Azure Ubuntu VM. **Skip Option B completely.**
+| `.env` Variable | Where to Get It | Notes |
+| :--- | :--- | :--- |
+| `SUPABASE_URL` | Supabase → **Connect** → **Server** | Project API URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → **Connect** → **Server** | Use **`SUPABASE_SECRET_KEY`** (`sb_secret_...`), never `PUBLISHABLE` |
+| `ADMIN_DATABASE_URL` | Supabase → **Connect** → **Direct Connection string** → **Shared pooler** | Port `5432` IPv4 pooler; remove `[` `]` around password |
+| `READONLY_DATABASE_URL` | Same Shared Pooler URI using `readonly_user` | See Step 3 below |
+| `GEMINI_API_KEY` | [aistudio.google.com](https://aistudio.google.com) → **Get API key** | Gemini API key |
+| `STORE_OWNER_PHONE` | Your personal WhatsApp number | Include country code, digits only (e.g. `919550145675`) |
+| `ADMIN_API_KEY` | Self-generated random string | Protects `/onboard` portal; auto-generated if left blank during Azure deploy |
+| `WEBHOOK_SECRET` | Self-generated random string | Authenticates Evolution webhooks; auto-generated if left blank |
+| `EVOLUTION_API_KEY` | Self-generated random string | Internal gateway key; auto-generated if left blank |
+
+**Shared Pooler URI format (no square brackets around password):**
+
+```text
+ADMIN_DATABASE_URL=postgresql://postgres.<PROJECT_REF>:<ADMIN_PASSWORD>@aws-1-us-east-1.pooler.supabase.com:5432/postgres
+READONLY_DATABASE_URL=postgresql://readonly_user.<PROJECT_REF>:<READONLY_PASSWORD>@aws-1-us-east-1.pooler.supabase.com:5432/postgres
+```
+
+**Generate random secrets (optional — `deploy:azure` auto-generates missing ones):**
+
+```bash
+openssl rand -hex 24
+```
+
+---
+
+### Step 3: Database Setup (Automatic vs. Manual SQL)
+
+1. **Tables & Storage Buckets (Automatic)**:
+   - `tenants`, `customers`, `bills`, `pending_actions`, and Storage buckets (`billing-media`, `invoices`) are created **automatically** on server boot when `ADMIN_DATABASE_URL` is set.
+   - To run it manually anytime:
+     ```bash
+     npm run db:migrate
+     ```
+2. **Read-Only Analytics User (Manual SQL — Run Once in Supabase SQL Editor)**:
+   - Paste and run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) in **Supabase → SQL Editor**, then set a strong password:
+     ```sql
+     ALTER ROLE readonly_user WITH PASSWORD 'YOUR_READONLY_PASSWORD';
+     ```
+
+---
+
+### Step 4: Deploy
+
+#### Option A: 1-Command Azure Deploy (Recommended — Uses `.env`)
+
+**Prerequisites:** [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) logged in (`az login`) and an SSH public key on your machine:
+
+```bash
+# Check existing SSH public key
+cat ~/.ssh/id_ed25519.pub
+
+# Generate one only if missing
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+```
+
+Run the deploy script (auto-creates resource group `ai-billing-rg` in `eastus` if it does not exist, provisions `Standard_D2s_v4`, enables Caddy HTTPS, and prints your URLs + `ADMIN_API_KEY`):
+
+```bash
+npm run deploy:azure
+```
+
+Wait ~3 minutes for `cloud-init` and TLS, then verify:
+
+```bash
+curl -i https://<your-azure-host>/health
+```
+
+<details>
+<summary>Alternative: Deploy via Azure Portal Button (Manual Form)</summary>
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgoutham2222%2Fai-billing-agent%2Fmain%2Finfra%2Fazure%2Fazuredeploy.json)
 
-1. Click **Deploy to Azure** above (or deploy via Azure CLI):
-   ```bash
-   az group create --name ai-billing-rg --location eastus
-   az deployment group create --resource-group ai-billing-rg --template-file infra/azure/main.bicep
-   ```
-2. Fill in the template parameters:
-   - **Resource group**: If none exists yet, click **Create new** right below the dropdown (e.g., `ai-billing-rg`).
-   - **Region / Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
-   - **VM Size**: Keep `Standard_D2s_v4` (2 vCPU / 8 GB RAM, verified active quota on Azure for Students; alternatives: `Standard_D2as_v4` or `Standard_B2s_v2`).
-   - **DNS Label Prefix**: Any unique lowercase name (e.g., `my-kirana-bot`). Your HTTPS URL becomes `https://my-kirana-bot.eastus.cloudapp.azure.com`.
-   - **SSH Public Key**: Copy your existing public key (or generate one if missing):
+- If no **Resource group** exists yet, click **Create new** below the dropdown (e.g. `ai-billing-rg`).
+- Pick an allowed student region (`eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`) and keep `Standard_D2s_v4`.
+- Paste your `.env` values and `cat ~/.ssh/id_ed25519.pub`.
+
+</details>
+
+#### Option B: Local Development (Skip if Using Azure)
+
+Requires **Node.js 22+** and **Docker**:
+
+```bash
+docker compose -f infra/docker-compose.yml up -d
+npm run dev
+```
+
+---
+
+### Step 5: Connect WhatsApp (`/onboard`)
+
+1. **Obtain your `ADMIN_API_KEY`**:
+   - If you set `ADMIN_API_KEY` in `.env`, use that value.
+   - If `npm run deploy:azure` auto-generated it, copy it from the deploy output (or retrieve it from the VM):
      ```bash
-     # Print public key (or on macOS copy directly to clipboard with: pbcopy < ~/.ssh/id_ed25519.pub)
-     cat ~/.ssh/id_ed25519.pub
-
-     # Only if you do NOT have an SSH key yet:
-     ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+     ssh azureuser@<your-azure-host> "sudo grep ADMIN_API_KEY /opt/ai-billing-agent/.env"
      ```
-   - **Secrets**: Enter `geminiApiKey`, `supabaseUrl`, `supabaseServiceRoleKey`, `adminDatabaseUrl`, `readonlyDatabaseUrl`, `storeOwnerPhone`, and strong random strings for `evolutionApiKey`, `webhookSecret`, `adminApiKey`, and `postgresPassword`:
-     ```bash
-     # Generate a random secret (run once per secret field)
-     openssl rand -hex 24
-     ```
-3. Wait ~3–4 minutes for `cloud-init` to install Docker, build the app, and obtain a Let's Encrypt TLS certificate via Caddy.
-4. Verify the server is live by visiting `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/health`.
-5. **Proceed directly to Step 3 (Connect WhatsApp).**
+2. Open the onboarding portal:
+   - Azure: `https://<your-azure-host>/onboard`
+   - Local: `http://localhost:3000/onboard`
+3. Fill in **Store Name**, **Store Owner WhatsApp Number** (the merchant's personal WhatsApp, e.g. `919550145675`), and **Invite / Admin Key** (`ADMIN_API_KEY`), then click **Generate WhatsApp QR**.
+4. On the **bot phone**, open **WhatsApp → Settings → Linked Devices → Link a Device** and scan the QR code.
 
 ---
 
-#### Option B: Local Development Setup (For Coding & Local Testing)
+### Step 6: Test Drive (From Merchant WhatsApp)
 
-Use this path **only** if running on your laptop.
-
-1. **Clone & install**:
-   ```bash
-   git clone https://github.com/goutham2222/ai-billing-agent.git
-   cd ai-billing-agent
-   npm install
-   ```
-2. **Configure `.env`**:
-   ```bash
-   cp .env.example .env
-   ```
-   Fill in `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_DATABASE_URL`, `READONLY_DATABASE_URL`, `STORE_OWNER_PHONE`, `EVOLUTION_API_KEY`, and `WEBHOOK_SECRET`.
-3. **Start Evolution API, Postgres & Redis locally**:
-   ```bash
-   docker compose -f infra/docker-compose.yml up -d
-   ```
-4. **Run the Fastify backend**:
-   ```bash
-   npm run dev
-   ```
-5. **Expose local port 3000** (only needed locally if Evolution runs outside Docker or for remote webhooks): point your local Evolution instance webhook to `http://host.docker.internal:3000/webhook/billing` (or your Cloudflare Tunnel URL) with header `x-webhook-secret`.
-
----
-
-### Step 3: Connect Store WhatsApp Account(s)
-
-1. Open the self-serve onboarding portal in your browser:
-   - **Azure**: `https://<dnsLabelPrefix>.<region>.cloudapp.azure.com/onboard`
-   - **Local**: `http://localhost:3000/onboard`
-2. Fill in the form:
-   - **Store Name**: e.g., `RR Agencies`
-   - **Store Owner WhatsApp Number**: The **merchant's personal WhatsApp number** with country code (e.g., `919550145675`). This authorizes who can send bills, confirm `1`/`2`/`3`, and run analytics.
-   - **Invite / Admin Key**: Your `ADMIN_API_KEY` (if configured).
-3. Click **Generate WhatsApp QR**.
-4. On the **bot phone** (the dedicated WhatsApp number acting as your store assistant): open **WhatsApp → Settings → Linked Devices → Link a Device** and scan the QR code (or enter the displayed 8-digit pairing code).
-5. Once the portal shows **✅ WhatsApp Connected!**, your store is live. Repeat this step for any additional merchant stores.
-
----
-
-### Step 4: Test Drive Cheat Sheet
-
-Send these messages from the store owner's WhatsApp to the connected number:
-
-| Action / Test Case | WhatsApp Message | Expected Behavior |
+| Test | Send Message | Expected Result |
 | :--- | :--- | :--- |
-| **New Customer Bill** | `Ramesh 9876543210 2 kg sugar 90, 1 sunflower oil 160 paid` | Registers Ramesh, creates draft, replies with confirmation card (Total: Rs. 250). |
-| **Vernacular Udhaar Bill** | `Suresh 9123456789 5 bread 200 udhaar` | Extracts items, detects `udhaar`, creates draft for Rs. 200. |
-| **Confirm Paid** | `1` or `paid` | Marks PAID, delivers PDF to customer WhatsApp (or saves silently if no valid phone), sends text confirmation to owner. |
-| **Confirm Udhaar** | `2` or `udhaar` | Marks PENDING UDHAAR, updates customer debt balance, delivers PDF. |
-| **Discard Draft** | `3` or `cancel` | Cancels the active draft. |
-| **Walk-in Udhaar Guardrail** | Send `2 cold drinks 80`, then reply `2` | Blocks Udhaar for anonymous walk-in customer; keeps draft active. |
-| **Manager Analytics** | `? Who owes more than 500 rupees?` or `Aaj ka total sales kitna hai?` | Executes tenant-scoped read-only SQL and replies with formatted summary. |
-| **Payment Reminder** | `remind Suresh` | Fetches Suresh's pending debt and sends a polite reminder to his WhatsApp. |
-| **Reset Test Data (Local)** | `npm run db:clean` | Clears `pending_actions`, `bills`, `customers`, resets sequence, and empties buckets. |
+| **Bill + Paid** | `Ramesh 9876543210 2 sugar 90, 1 oil 160 paid` $\rightarrow$ `1` | Draft card $\rightarrow$ PAID confirmation + PDF to Ramesh |
+| **Walk-in Guard** | `2 cold drinks 80` $\rightarrow$ `2` $\rightarrow$ `3` | Blocks Udhaar for anonymous walk-in; `3` discards |
+| **Analytics** | `? Who owes more than 500 rupees?` | Tenant-scoped read-only SQL summary |
+| **Reminder** | `remind Ramesh` | Sends localized payment reminder to customer |
+| **Clean DB** | `npm run db:clean` *(local terminal)* | Resets tables, sequence, and storage buckets |
 
 ---
 
