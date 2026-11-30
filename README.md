@@ -116,9 +116,10 @@ Use this path to deploy the entire stack (Fastify + Evolution API + Postgres + R
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgoutham2222%2Fai-billing-agent%2Fmain%2Finfra%2Fazure%2Fazuredeploy.json)
 
-1. Click **Deploy to Azure** above (or run `az deployment group create --resource-group <rg> --template-file infra/azure/main.bicep`).
+1. Click **Deploy to Azure** above (or run `az group create --name ai-billing-rg --location eastus && az deployment group create --resource-group ai-billing-rg --template-file infra/azure/main.bicep`).
 2. Fill in the template parameters:
-   - **Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
+   - **Resource group**: If none exists yet, click **Create new** right below the dropdown (e.g., `ai-billing-rg`).
+   - **Region / Location**: Pick an allowed region (e.g., `eastus`, `centralus`, `westus`, `canadacentral`, `mexicocentral`).
    - **VM Size**: Keep `Standard_D2s_v4` (2 vCPU / 8 GB RAM, verified active quota on Azure for Students; alternatives: `Standard_D2as_v4` or `Standard_B2s_v2`).
    - **DNS Label Prefix**: Any unique lowercase name (e.g., `my-kirana-bot`). Your HTTPS URL becomes `https://my-kirana-bot.eastus.cloudapp.azure.com`.
    - **SSH Public Key**: Paste your `~/.ssh/id_ed25519.pub` (or `id_rsa.pub`).
