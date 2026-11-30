@@ -86,6 +86,10 @@ flowchart TD
 
 ## Step-by-Step Setup & Deployment Guide
 
+### Prerequisites (Local Development Only)
+- **Node.js 22+**: Required by `@supabase/supabase-js` for native `WebSocket` support (`Dockerfile` uses `node:22-alpine`).
+- **Docker & Docker Compose**: If running Evolution API locally.
+
 ### Step 1: Prepare External Accounts (Required for Both Cloud & Local)
 
 1. **Supabase Project**:
