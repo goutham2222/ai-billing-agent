@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import dotenv from 'dotenv';
+import { deriveReadonlyDatabaseUrl } from '../src/lib/db-url.js';
 
 dotenv.config();
 
@@ -42,6 +43,14 @@ const postgresPassword =
 const evolutionApiKey =
   process.env.EVOLUTION_API_KEY?.trim() || crypto.randomBytes(24).toString('hex');
 
+const adminDatabaseUrl = process.env.ADMIN_DATABASE_URL?.trim() || '';
+const readonlyDbPassword = process.env.READONLY_DB_PASSWORD?.trim() || '';
+const readonlyDatabaseUrl =
+  process.env.READONLY_DATABASE_URL?.trim() ||
+  (adminDatabaseUrl && readonlyDbPassword
+    ? deriveReadonlyDatabaseUrl(adminDatabaseUrl, readonlyDbPassword)
+    : '');
+
 const params = {
   location: { value: location },
   vmSize: { value: vmSize },
@@ -50,8 +59,8 @@ const params = {
   geminiApiKey: { value: getRequiredEnv('GEMINI_API_KEY') },
   supabaseUrl: { value: getRequiredEnv('SUPABASE_URL') },
   supabaseServiceRoleKey: { value: getRequiredEnv('SUPABASE_SERVICE_ROLE_KEY') },
-  adminDatabaseUrl: { value: process.env.ADMIN_DATABASE_URL?.trim() || '' },
-  readonlyDatabaseUrl: { value: process.env.READONLY_DATABASE_URL?.trim() || '' },
+  adminDatabaseUrl: { value: adminDatabaseUrl },
+  readonlyDatabaseUrl: { value: readonlyDatabaseUrl },
   storeOwnerPhone: { value: process.env.STORE_OWNER_PHONE?.trim() || '' },
   evolutionApiKey: { value: evolutionApiKey },
   webhookSecret: { value: webhookSecret },

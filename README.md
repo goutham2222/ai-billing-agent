@@ -112,7 +112,7 @@ npm install
 | `SUPABASE_URL` | Supabase → **Connect** → **Server** | Project API URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → **Connect** → **Server** | Use **`SUPABASE_SECRET_KEY`** (`sb_secret_...`), never `PUBLISHABLE` |
 | `ADMIN_DATABASE_URL` | Supabase → **Connect** → **Direct Connection string** → **Shared pooler** | Port `5432` IPv4 pooler; remove `[` `]` around password |
-| `READONLY_DATABASE_URL` | Same Shared Pooler URI using `readonly_user` | See Step 3 below |
+| `READONLY_DB_PASSWORD` | Password you choose (letters/numbers) | `db:migrate` auto-creates `readonly_user` and derives `READONLY_DATABASE_URL` |
 | `GEMINI_API_KEY` | [aistudio.google.com](https://aistudio.google.com) → **Get API key** | Gemini API key |
 | `STORE_OWNER_PHONE` | Your personal WhatsApp number | Include country code, digits only (e.g. `919876543210`) |
 | `ADMIN_API_KEY` | Self-generated random string | Protects `/onboard` portal; auto-generated if left blank during Azure deploy |
@@ -123,7 +123,6 @@ npm install
 
 ```text
 ADMIN_DATABASE_URL=postgresql://postgres.<PROJECT_REF>:<ADMIN_PASSWORD>@aws-1-us-east-1.pooler.supabase.com:5432/postgres
-READONLY_DATABASE_URL=postgresql://readonly_user.<PROJECT_REF>:<READONLY_PASSWORD>@aws-1-us-east-1.pooler.supabase.com:5432/postgres
 ```
 
 **Generate random secrets (optional — `deploy:azure` auto-generates missing ones):**
@@ -136,18 +135,13 @@ openssl rand -hex 24
 
 ### Step 3: Initialize Database & Read-Only User
 
-1. **Create Tables & Storage Buckets** (uses `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `ADMIN_DATABASE_URL` from `.env`):
-   ```bash
-   npm run db:migrate
-   ```
-   This idempotently creates `tenants`, `customers`, `bills`, `pending_actions`, and the `billing-media` + `invoices` buckets.
-2. **Create Read-Only Analytics User** (run once in **Supabase → SQL Editor** after Step 3.1):
-   - Paste and run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql), then set a strong password (and grant access to `tenants`):
-     ```sql
-     ALTER ROLE readonly_user WITH PASSWORD 'YOUR_READONLY_PASSWORD';
-     GRANT SELECT ON TABLE public.tenants TO readonly_user;
-     ```
-   - Now paste your `READONLY_DATABASE_URL` into `.env`.
+Run the migration command once (uses `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_DATABASE_URL`, and `READONLY_DB_PASSWORD` from `.env`):
+
+```bash
+npm run db:migrate
+```
+
+This automatically creates `tenants`, `customers`, `bills`, `pending_actions`, the `billing-media` + `invoices` Storage buckets, **and** the locked-down `readonly_user` PostgreSQL role. *(No manual SQL Editor steps needed; [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) is kept only as a manual reference.)*
 
 ---
 

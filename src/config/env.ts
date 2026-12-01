@@ -31,6 +31,9 @@ const envSchema = z.object({
   // Read-only database connection for Manager Text-to-SQL (Stage 4)
   READONLY_DATABASE_URL: z.string().optional(),
 
+  // Optional password for readonly_user (used to auto-provision & derive READONLY_DATABASE_URL)
+  READONLY_DB_PASSWORD: z.string().optional(),
+
   // Admin PostgreSQL connection string (optional) for automatic startup schema migrations
   ADMIN_DATABASE_URL: z.string().optional(),
 

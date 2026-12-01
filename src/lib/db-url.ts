@@ -17,3 +17,19 @@ export function normalizeDatabaseUrl(rawUrl: string): string {
     return rawUrl;
   }
 }
+
+/**
+ * Derives a READONLY_DATABASE_URL from an ADMIN_DATABASE_URL and a readonly_user password,
+ * preserving Supabase's `<user>.<project_ref>` pooler username format if present.
+ */
+export function deriveReadonlyDatabaseUrl(adminUrl: string, readonlyPassword: string): string {
+  const parsed = new URL(normalizeDatabaseUrl(adminUrl));
+  const currentUser = decodeURIComponent(parsed.username || 'postgres');
+  const dotIdx = currentUser.indexOf('.');
+  const readonlyUser =
+    dotIdx !== -1 ? `readonly_user${currentUser.slice(dotIdx)}` : 'readonly_user';
+
+  parsed.username = readonlyUser;
+  parsed.password = encodeURIComponent(readonlyPassword);
+  return parsed.toString();
+}

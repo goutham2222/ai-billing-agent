@@ -1,6 +1,6 @@
 import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { env } from '../config/env.js';
-import { normalizeDatabaseUrl } from './db-url.js';
+import { normalizeDatabaseUrl, deriveReadonlyDatabaseUrl } from './db-url.js';
 
 export { normalizeDatabaseUrl };
 
@@ -11,12 +11,17 @@ export function getReadonlyPool(): Pool {
     return poolInstance;
   }
 
-  const connectionString = env.READONLY_DATABASE_URL
-    ? normalizeDatabaseUrl(env.READONLY_DATABASE_URL)
-    : undefined;
+  const rawUrl = env.READONLY_DATABASE_URL?.trim();
+  const connectionString = rawUrl
+    ? normalizeDatabaseUrl(rawUrl)
+    : env.ADMIN_DATABASE_URL?.trim() && env.READONLY_DB_PASSWORD?.trim()
+      ? deriveReadonlyDatabaseUrl(env.ADMIN_DATABASE_URL.trim(), env.READONLY_DB_PASSWORD.trim())
+      : undefined;
 
   if (!connectionString) {
-    throw new Error('READONLY_DATABASE_URL is not configured in environment variables');
+    throw new Error(
+      'READONLY_DATABASE_URL (or ADMIN_DATABASE_URL + READONLY_DB_PASSWORD) is not configured'
+    );
   }
 
   poolInstance = new Pool({

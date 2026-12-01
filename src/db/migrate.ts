@@ -118,6 +118,46 @@ async function ensureStorageBuckets(log?: FastifyBaseLogger): Promise<void> {
   }
 }
 
+async function ensureReadonlyRole(client: Client, log?: FastifyBaseLogger): Promise<void> {
+  let readonlyPassword = process.env.READONLY_DB_PASSWORD?.trim() || '';
+
+  if (!readonlyPassword && process.env.READONLY_DATABASE_URL?.trim()) {
+    try {
+      const parsed = new URL(normalizeDatabaseUrl(process.env.READONLY_DATABASE_URL.trim()));
+      readonlyPassword = decodeURIComponent(parsed.password || '');
+    } catch {
+      // ignore unparseable override
+    }
+  }
+
+  if (!readonlyPassword) {
+    log?.info('[Migration] READONLY_DB_PASSWORD not set; skipping automatic readonly_user setup');
+    return;
+  }
+
+  const escapedPw = readonlyPassword.replace(/'/g, "''");
+  const readonlySql = `
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'readonly_user') THEN
+    CREATE ROLE readonly_user WITH LOGIN PASSWORD '${escapedPw}';
+  ELSE
+    ALTER ROLE readonly_user WITH LOGIN PASSWORD '${escapedPw}';
+  END IF;
+END $$;
+
+GRANT CONNECT ON DATABASE postgres TO readonly_user;
+GRANT USAGE ON SCHEMA public TO readonly_user;
+GRANT SELECT ON TABLE public.customers, public.bills, public.pending_actions, public.tenants TO readonly_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO readonly_user;
+ALTER ROLE readonly_user SET statement_timeout = '3000ms';
+ALTER ROLE readonly_user SET default_transaction_read_only = 'on';
+`;
+
+  await client.query(readonlySql);
+  log?.info('✅ [Migration] Provisioned/updated readonly_user role and SELECT grants');
+}
+
 async function ensureDatabaseSchema(log?: FastifyBaseLogger): Promise<void> {
   const adminDbUrl = process.env.ADMIN_DATABASE_URL?.trim();
   if (!adminDbUrl) {
@@ -135,6 +175,7 @@ async function ensureDatabaseSchema(log?: FastifyBaseLogger): Promise<void> {
     await client.connect();
     await client.query(SCHEMA_SQL);
     log?.info('✅ [Migration] Verified/applied PostgreSQL schema (tenants, customers, bills, pending_actions)');
+    await ensureReadonlyRole(client, log);
   } finally {
     await client.end().catch(() => undefined);
   }
