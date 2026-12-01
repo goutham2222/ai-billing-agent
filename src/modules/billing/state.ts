@@ -487,7 +487,7 @@ export async function sendConfirmationList(params: {
           '• *1* (or *paid* / *settled* / *jama*) ➔ Confirm Paid',
           '• *2* (or *udhaar* / *pending* / *baki*) ➔ Confirm Udhaar',
           '• *3* (or *cancel* / *reject* / *discard*) ➔ Discard Draft',
-          '_(Reply *1n* or *2n* to save without sending PDF to customer)_',
+          '_(Reply *1n* or *2n* to save without generating/sending PDF)_',
         ];
 
   const cardText = [`*${title}*`, '', description, '', ...replyLines].join('\n');
@@ -700,6 +700,23 @@ export async function handleButtonConfirmation(params: {
   }
 
   const hasDeliverableCustomerPhone = isValidDeliverablePhone(billData.customer_phone);
+  const shouldGeneratePdf = Boolean(
+    billId && totalAmount > 0 && hasDeliverableCustomerPhone && !skipCustomerDispatch
+  );
+
+  const formatConfirmation = (statusLabel: 'PAID' | 'UDHAAR'): string => {
+    const base = `✅ Bill ${billNo} for ${customerName} confirmed as ${statusLabel} (Rs. ${totalAmount}).`;
+    if (totalAmount <= 0) {
+      return `${base} (No invoice generated for ₹0 amount).`;
+    }
+    if (skipCustomerDispatch) {
+      return `${base} Saved to records (no PDF generated).`;
+    }
+    if (hasDeliverableCustomerPhone) {
+      return `${base} PDF invoice delivered to customer.`;
+    }
+    return `${base} Saved to records.`;
+  };
 
   // 2. Perform state transitions
   if (actionChoice === 'paid') {
@@ -723,21 +740,11 @@ export async function handleButtonConfirmation(params: {
       })
       .eq('whatsapp_message_id', pendingActionId);
 
-    let confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}).`;
-    if (totalAmount <= 0) {
-      confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). (No invoice generated for ₹0 amount).`;
-    } else if (skipCustomerDispatch) {
-      confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). PDF saved silently (not sent to customer).`;
-    } else if (hasDeliverableCustomerPhone) {
-      confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). PDF invoice delivered to customer.`;
-    } else {
-      confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). PDF saved to records.`;
-    }
-
+    const confirmationText = formatConfirmation('PAID').replace('✅', '✅');
     await safeSendTextMessage(senderPhone, confirmationText, instance);
 
-    // Stage 5 Hook: Trigger PDF generation & WhatsApp dispatch if totalAmount > 0
-    if (billId && totalAmount > 0) {
+    // Stage 5 Hook: Generate & dispatch PDF only when a deliverable phone exists and 1n was not used
+    if (shouldGeneratePdf && billId) {
       setImmediate(() => {
         generateAndSendInvoice({
           billId,
@@ -780,21 +787,11 @@ export async function handleButtonConfirmation(params: {
       })
       .eq('whatsapp_message_id', pendingActionId);
 
-    let confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}).`;
-    if (totalAmount <= 0) {
-      confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). (No invoice generated for ₹0 amount).`;
-    } else if (skipCustomerDispatch) {
-      confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). PDF saved silently (not sent to customer).`;
-    } else if (hasDeliverableCustomerPhone) {
-      confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). PDF invoice delivered to customer.`;
-    } else {
-      confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). PDF saved to records.`;
-    }
-
+    const confirmationText = formatConfirmation('UDHAAR').replace('✅', '⏳');
     await safeSendTextMessage(senderPhone, confirmationText, instance);
 
-    // Stage 5 Hook: Trigger PDF generation & WhatsApp dispatch if totalAmount > 0
-    if (billId && totalAmount > 0) {
+    // Stage 5 Hook: Generate & dispatch PDF only when a deliverable phone exists and 2n was not used
+    if (shouldGeneratePdf && billId) {
       setImmediate(() => {
         generateAndSendInvoice({
           billId,
