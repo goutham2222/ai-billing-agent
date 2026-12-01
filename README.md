@@ -118,6 +118,7 @@ npm install
 | `ADMIN_API_KEY` | Self-generated random string | Protects `/onboard` portal; auto-generated if left blank during Azure deploy |
 | `WEBHOOK_SECRET` | Self-generated random string | Authenticates Evolution webhooks; auto-generated if left blank |
 | `EVOLUTION_API_KEY` | Self-generated random string | Internal gateway key; auto-generated if left blank |
+| `AZURE_DNS_PREFIX` | Any unique lowercase name | Optional; sets `https://<prefix>.eastus.cloudapp.azure.com` (auto-generated if blank) |
 
 **Shared Pooler URI format (no square brackets around password):**
 
