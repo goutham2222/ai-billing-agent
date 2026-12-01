@@ -10,7 +10,7 @@ import { onboardRoutes } from './modules/tenants/onboard-routes.js';
 async function bootstrap() {
   const server = Fastify({
     logger: {
-      level: env.NODE_ENV === 'development' ? 'info' : 'warn',
+      level: env.NODE_ENV === 'development' ? 'info' : 'info',
       transport:
         env.NODE_ENV === 'development'
           ? {

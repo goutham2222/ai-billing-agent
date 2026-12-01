@@ -438,6 +438,7 @@ export async function billingRoutes(
 ): Promise<void> {
   fastify.post('/webhook/billing', async (request: FastifyRequest, reply: FastifyReply) => {
     if (!verifyWebhookSecret(request)) {
+      fastify.log.warn({ ip: request.ip }, '⛔ Rejected webhook request: invalid or missing x-webhook-secret');
       return reply.code(401).send({ error: 'Unauthorized webhook request' });
     }
 
