@@ -54,7 +54,9 @@ ALTER TABLE public.bills ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(12, 2) DEF
 ALTER TABLE public.pending_actions ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_customers_tenant ON public.customers (tenant_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_tenant_phone ON public.customers (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), phone);
+DROP INDEX IF EXISTS idx_customers_tenant_phone;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_tenant_name_phone ON public.customers (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), LOWER(name), phone);
+CREATE INDEX IF NOT EXISTS idx_customers_tenant_phone_lookup ON public.customers (tenant_id, phone);
 CREATE INDEX IF NOT EXISTS idx_bills_customer_status ON public.bills (customer_id, payment_status);
 CREATE INDEX IF NOT EXISTS idx_bills_tenant_customer_status ON public.bills (tenant_id, customer_id, payment_status);
 CREATE INDEX IF NOT EXISTS idx_pending_actions_status_created ON public.pending_actions (status, created_at DESC);

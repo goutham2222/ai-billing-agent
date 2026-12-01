@@ -175,7 +175,27 @@ async function resolveOrCreateCustomer(params: {
   let existingCust: { id: string; name: string; phone: string; preferred_language?: string } | null = null;
   let ambiguousMatches: Array<{ name: string; phone: string }> | undefined;
 
-  if (hasValidPhone) {
+  if (hasValidPhone && hasNamedIdentifier) {
+    // Both name and phone given: match BOTH so family members / test names sharing a phone stay separate
+    const last10 = normalizedPhone.slice(-10);
+    let exactQuery = supabase
+      .from('customers')
+      .select('id, name, phone, preferred_language')
+      .ilike('name', rawCustomerName);
+    if (tenantId) {
+      exactQuery = exactQuery.eq('tenant_id', tenantId);
+    }
+    exactQuery =
+      last10.length === 10
+        ? exactQuery.or(`phone.eq.${normalizedPhone},phone.ilike.%${last10}`)
+        : exactQuery.eq('phone', normalizedPhone);
+
+    const { data: byNameAndPhone, error: exactErr } = await exactQuery.limit(1).maybeSingle();
+    if (!exactErr && byNameAndPhone) {
+      existingCust = byNameAndPhone;
+    }
+  } else if (hasValidPhone) {
+    // Phone-only lookup (no customer name supplied)
     const last10 = normalizedPhone.slice(-10);
     let phoneQuery = supabase.from('customers').select('id, name, phone, preferred_language');
     if (tenantId) {
@@ -186,13 +206,14 @@ async function resolveOrCreateCustomer(params: {
         ? phoneQuery.or(`phone.eq.${normalizedPhone},phone.ilike.%${last10}`)
         : phoneQuery.eq('phone', normalizedPhone);
 
-    const { data: byPhone, error: phoneErr } = await phoneQuery.limit(1).maybeSingle();
-    if (!phoneErr && byPhone) {
-      existingCust = byPhone;
+    const { data: byPhones, error: phoneErr } = await phoneQuery.limit(3);
+    if (!phoneErr && byPhones && byPhones.length > 0) {
+      existingCust = byPhones[0] || null;
+      if (byPhones.length > 1) {
+        ambiguousMatches = byPhones.map((m) => ({ name: m.name, phone: m.phone }));
+      }
     }
-  }
-
-  if (!existingCust && hasNamedIdentifier) {
+  } else if (hasNamedIdentifier) {
     let nameQuery = supabase
       .from('customers')
       .select('id, name, phone, preferred_language')
