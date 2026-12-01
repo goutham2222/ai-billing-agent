@@ -6,6 +6,7 @@ import { bootstrapEvolutionOnStartup } from './lib/evolution-bootstrap.js';
 import { billingRoutes } from './modules/billing/routes.js';
 import { managerRoutes } from './modules/manager/routes.js';
 import { onboardRoutes } from './modules/tenants/onboard-routes.js';
+import { startDailyClosingScheduler } from './modules/invoicing/daily-summary.js';
 
 async function bootstrap() {
   const server = Fastify({
@@ -61,11 +62,14 @@ async function bootstrap() {
   await server.register(managerRoutes);
   await server.register(onboardRoutes);
 
+  let dailyTimer: NodeJS.Timeout | undefined;
+
   // Graceful shutdown handling
   const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
   for (const signal of signals) {
     process.on(signal, async () => {
       server.log.info(`Received ${signal}. Shutting down gracefully...`);
+      if (dailyTimer) clearInterval(dailyTimer);
       try {
         await server.close();
         server.log.info('Server closed successfully.');
@@ -94,6 +98,9 @@ async function bootstrap() {
     bootstrapEvolutionOnStartup(server.log).catch((err) => {
       server.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Evolution bootstrap error');
     });
+
+    // Start 9:30 PM IST daily closing summary scheduler
+    dailyTimer = startDailyClosingScheduler(server.log);
   } catch (err) {
     server.log.error(err);
     process.exit(1);

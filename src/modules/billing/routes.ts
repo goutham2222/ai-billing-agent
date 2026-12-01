@@ -6,7 +6,12 @@ import {
   createDraftAndPendingAction,
   sendConfirmationList,
   handleButtonConfirmation,
+  attachCustomerToActiveDraft,
 } from './state.js';
+import { parseSendBillCommand, resendSavedBillToPhone } from '../invoicing/resender.js';
+import { parseSettleCommand, settleCustomerUdhaar } from './settlement.js';
+import { parseSetLanguageCommand, updateCustomerLanguage } from '../invoicing/languages.js';
+import { sendDailyClosingSummary } from '../invoicing/daily-summary.js';
 import { supabase } from '../../lib/supabase.js';
 import { evolution } from '../../lib/evolution.js';
 import {
@@ -36,7 +41,9 @@ async function resolvePendingBillAction(
   ownerPhone: string,
   choice: 'paid' | 'pending' | 'reject',
   instance: string,
-  tenantId?: string | null
+  tenantId?: string | null,
+  storeName?: string,
+  skipCustomerDispatch = false
 ): Promise<boolean> {
   // 1. Look up the single most recent record in pending_actions that has status = 'awaiting_confirmation'
   let pendingQuery = supabase
@@ -56,6 +63,8 @@ async function resolvePendingBillAction(
       selectedButtonId: `action_${choice}_${latestPending.whatsapp_message_id}`,
       senderPhone: ownerPhone,
       instance,
+      storeName,
+      skipCustomerDispatch,
     });
     return true;
   }
@@ -168,6 +177,7 @@ async function processInboundBillingMessage(
         selectedButtonId: selectedActionId,
         senderPhone: ownerPhone,
         instance: tenant.instanceName,
+        storeName: tenant.storeName,
       });
       log.info({ messageId, result }, '✅ Action confirmation resolved successfully');
     } catch (err: unknown) {
@@ -261,7 +271,16 @@ async function processInboundBillingMessage(
     const lowerText = textContent.toLowerCase();
     const cleanText = lowerText.replace(/[^a-z0-9]/g, '');
 
+    const isSilentPaid =
+      cleanText === '1n' ||
+      cleanText === '1nobill' ||
+      cleanText === 'paidnobill' ||
+      lowerText === '1 n' ||
+      lowerText === '1 no bill' ||
+      lowerText === 'paid no bill';
+
     const isPaid =
+      isSilentPaid ||
       lowerText === '1' ||
       cleanText === '1' ||
       cleanText === '1paid' ||
@@ -274,7 +293,16 @@ async function processInboundBillingMessage(
       lowerText === '1 paid' ||
       lowerText === 'confirm paid';
 
+    const isSilentPending =
+      cleanText === '2n' ||
+      cleanText === '2nobill' ||
+      cleanText === 'udhaarnobill' ||
+      lowerText === '2 n' ||
+      lowerText === '2 no bill' ||
+      lowerText === 'udhaar no bill';
+
     const isPending =
+      isSilentPending ||
       lowerText === '2' ||
       cleanText === '2' ||
       cleanText === '2udhaar' ||
@@ -283,8 +311,8 @@ async function processInboundBillingMessage(
       lowerText === 'pending' ||
       cleanText === 'pending' ||
       lowerText === 'baki' ||
-      lowerText === 'baaki' ||
       cleanText === 'baki' ||
+      lowerText === 'baaki' ||
       cleanText === 'baaki' ||
       lowerText === '2 udhaar' ||
       lowerText === 'confirm udhaar';
@@ -304,14 +332,90 @@ async function processInboundBillingMessage(
 
     if (isPaid || isPending || isCancel) {
       const choice = isPaid ? 'paid' : isPending ? 'pending' : 'reject';
+      const skipCustomerDispatch = isSilentPaid || isSilentPending;
 
       log.info(
-        { messageId, choice, senderPhone },
+        { messageId, choice, skipCustomerDispatch, senderPhone },
         '🔘 Resolving pending bill action via text shorthand'
       );
 
-      const resolved = await resolvePendingBillAction(ownerPhone, choice, tenant.instanceName, tenant.id);
+      const resolved = await resolvePendingBillAction(
+        ownerPhone,
+        choice,
+        tenant.instanceName,
+        tenant.id,
+        tenant.storeName,
+        skipCustomerDispatch
+      );
       if (resolved) return;
+    }
+
+    // Check if the text attaches a customer to the active draft (e.g. "customer Ramesh 9876543210")
+    const attachMatch = textContent.match(/^(?:customer|assign)\s+(.+)$/i);
+    if (attachMatch && attachMatch[1]) {
+      log.info({ messageId, senderPhone, textContent }, '👤 Attaching customer to active draft');
+      await attachCustomerToActiveDraft({
+        rawCustomerInput: attachMatch[1],
+        ownerPhone,
+        instance: tenant.instanceName,
+        tenantId: tenant.id,
+      });
+      return;
+    }
+
+    // Check if the text is a command to send an already-saved bill (e.g. "send bill #8 to 9876543210")
+    const sendBillCmd = parseSendBillCommand(textContent);
+    if (sendBillCmd) {
+      log.info({ messageId, ...sendBillCmd }, '📤 Dispatching saved bill PDF to customer');
+      await resendSavedBillToPhone({
+        billNo: sendBillCmd.billNo,
+        targetPhone: sendBillCmd.targetPhone,
+        ownerPhone,
+        instance: tenant.instanceName,
+        tenantId: tenant.id,
+        storeName: tenant.storeName,
+      });
+      return;
+    }
+
+    // Check if the text settles pending Udhaar (e.g. "settle Ramesh 500")
+    const settleCmd = parseSettleCommand(textContent);
+    if (settleCmd) {
+      log.info({ messageId, ...settleCmd }, '💸 Settling customer Udhaar FIFO');
+      await settleCustomerUdhaar({
+        customerName: settleCmd.customerName,
+        amount: settleCmd.amount,
+        ownerPhone,
+        instance: tenant.instanceName,
+        tenantId: tenant.id,
+      });
+      return;
+    }
+
+    // Check if the text updates a customer's preferred language (e.g. "set language Ramesh Telugu")
+    const setLangCmd = parseSetLanguageCommand(textContent);
+    if (setLangCmd) {
+      log.info({ messageId, customer: setLangCmd.customerName, language: setLangCmd.language.canonical }, '🌐 Updating customer language');
+      await updateCustomerLanguage({
+        customerName: setLangCmd.customerName,
+        language: setLangCmd.language,
+        ownerPhone,
+        instance: tenant.instanceName,
+        tenantId: tenant.id,
+      });
+      return;
+    }
+
+    // Check if the text requests an on-demand daily closing summary
+    if (/^(?:daily\s+summary|closing\s+(?:report|summary)|eod\s+summary)$/i.test(textContent)) {
+      log.info({ messageId, instance: tenant.instanceName }, '📊 Generating on-demand daily closing summary');
+      await sendDailyClosingSummary({
+        tenantId: tenant.id,
+        storeName: tenant.storeName,
+        instanceName: tenant.instanceName,
+        ownerPhone,
+      });
+      return;
     }
 
     // Check if the text is a Customer Payment Reminder command (e.g. "remind Ramesh", "send reminder to Suresh")

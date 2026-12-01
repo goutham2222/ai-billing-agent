@@ -1,5 +1,6 @@
 import { supabase } from '../../lib/supabase.js';
 import { evolution } from '../../lib/evolution.js';
+import { resolveLanguagePack } from './languages.js';
 
 export interface ReminderParams {
   rawCommand: string;
@@ -67,7 +68,7 @@ export async function handleCustomerReminder(
   // 2. Fetch all pending bills for this customer
   const { data: pendingBills, error: billsErr } = await supabase
     .from('bills')
-    .select('id, bill_no, total_amount, created_at')
+    .select('id, bill_no, total_amount, paid_amount, created_at')
     .eq('customer_id', customer.id)
     .eq('payment_status', 'pending');
 
@@ -83,8 +84,11 @@ export async function handleCustomerReminder(
     return { success: true, message: zeroDebtMsg };
   }
 
-  // 3. Calculate total debt and bill numbers
-  const totalDebt = pendingBills.reduce((sum, b) => sum + Number(b.total_amount || 0), 0);
+  // 3. Calculate total outstanding debt (total_amount - paid_amount) and bill numbers
+  const totalDebt = pendingBills.reduce(
+    (sum, b) => sum + Math.max(0, Number(b.total_amount || 0) - Number((b as { paid_amount?: number }).paid_amount || 0)),
+    0
+  );
   const billCount = pendingBills.length;
   const billNumbersList = pendingBills
     .filter((b) => Boolean(b.bill_no))
@@ -104,32 +108,14 @@ export async function handleCustomerReminder(
     return { success: false, message: noPhoneMsg };
   }
 
-  // 5. Compose polite, localized reminder message
-  let reminderMessage: string;
-  const prefLang = (customer.preferred_language || '').toLowerCase();
-
-  if (prefLang.includes('telugu') || prefLang === 'te') {
-    reminderMessage =
-      `🙏 *చెల్లింపు రిమైండర్ (Payment Reminder)*\n\n` +
-      `నమస్కారం *${customer.name}* గారు,\n` +
-      `మా దుకాణంలో మీ పెండింగ్ బాకీ మొత్తం *రూ. ${totalDebt.toLocaleString('en-IN')}*${billReference}.\n\n` +
-      `దయచేసి వీలైనంత త్వరగా చెల్లించగలరు. ఏదైనా సందేహం ఉంటే సంప్రదించండి.\n` +
-      `ధన్యవాదాలు!`;
-  } else if (prefLang.includes('hindi') || prefLang === 'hi') {
-    reminderMessage =
-      `🙏 *भुगतान अनुस्मारक (Payment Reminder)*\n\n` +
-      `नमस्ते *${customer.name}* जी,\n` +
-      `हमारी दुकान पर आपका कुल बकाया उधार *रु. ${totalDebt.toLocaleString('en-IN')}*${billReference} है।\n\n` +
-      `कृपया अपनी सुविधानुसार भुगतान करने का कष्ट करें।\n` +
-      `धन्यवाद!`;
-  } else {
-    reminderMessage =
-      `🙏 *Payment Reminder*\n\n` +
-      `Dear *${customer.name}*,\n` +
-      `This is a gentle reminder regarding your pending balance of *Rs. ${totalDebt.toLocaleString('en-IN')}* across ${billCount} bill(s)${billReference}.\n\n` +
-      `Kindly clear the due amount at your convenience.\n` +
-      `Thank you for your business!`;
-  }
+  // 5. Compose polite, localized reminder message via extensible language registry
+  const langPack = resolveLanguagePack(customer.preferred_language);
+  const reminderMessage = langPack.formatReminderMessage({
+    customerName: customer.name,
+    totalDebt,
+    billCount,
+    billReference,
+  });
 
   // 6. Send WhatsApp reminder to the customer
   try {

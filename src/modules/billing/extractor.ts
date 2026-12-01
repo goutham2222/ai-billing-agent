@@ -31,6 +31,7 @@ JSON SCHEMA STRUCTURE:
     }
   ],
   "totalAmount": 0,
+  "paidAmount": 0,
   "paymentStatus": "'paid' or 'pending'",
   "detectedLanguage": "'en', 'hi', 'te', or 'mixed'",
   "rawTranscriptionOrOcr": "string (Exact verbatim spoken audio transcription or OCR text)",
@@ -54,9 +55,10 @@ CRITICAL VERNACULAR DEBT MAPPING RULES:
    - Strip casual honorifics (ji, bhai, garu, anna, saab) or keep clean first names.
    - If no customer name is identified, set name to "Walk-in Customer".
 
-3. ACCURATE ARITHMETIC:
+3. ACCURATE ARITHMETIC & PARTIAL PAYMENTS:
    - If only an item price is spoken (e.g. "Rice 120"), assume quantity: 1, totalPrice: 120.
    - Ensure totalAmount equals the sum of all item totalPrices unless an explicit grand total is specified.
+   - If a partial payment is mentioned (e.g. "Bill 500, paid 300, baki 200"), set totalAmount: 500, paidAmount: 300, paymentStatus: 'pending'. If fully paid, set paidAmount equal to totalAmount; if fully udhaar, set paidAmount: 0.
    - Numbers must be numeric, not spelled out words.
 `.trim();
 

@@ -17,6 +17,7 @@ export const ExtractedBillSchema = z.object({
   customer: CustomerInfoSchema,
   items: z.array(BillItemSchema).default([]),
   totalAmount: z.coerce.number().nonnegative(),
+  paidAmount: z.coerce.number().nonnegative().optional(),
   paymentStatus: z.enum(['paid', 'pending'], {
     message: "paymentStatus must be either 'paid' or 'pending'",
   }),

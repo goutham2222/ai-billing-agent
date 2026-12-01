@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS public.bills (
   bill_no SERIAL,
   customer_id UUID REFERENCES public.customers(id) ON DELETE SET NULL,
   total_amount NUMERIC(12, 2) NOT NULL,
+  paid_amount NUMERIC(12, 2) DEFAULT 0,
   items JSONB NOT NULL DEFAULT '[]',
   image_url TEXT,
   pdf_url TEXT,
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS public.pending_actions (
 
 ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
 ALTER TABLE public.bills ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
+ALTER TABLE public.bills ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(12, 2) DEFAULT 0;
 ALTER TABLE public.pending_actions ADD COLUMN IF NOT EXISTS tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_customers_tenant ON public.customers (tenant_id);

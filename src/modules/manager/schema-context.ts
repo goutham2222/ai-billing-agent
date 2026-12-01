@@ -19,6 +19,7 @@ CREATE TABLE bills (
     bill_no SERIAL, -- Auto-incrementing integer bill identifier (e.g. 101, 102)
     customer_id UUID REFERENCES customers(id) ON DELETE SET NULL,
     total_amount NUMERIC(12, 2) NOT NULL,
+    paid_amount NUMERIC(12, 2) DEFAULT 0, -- Amount already paid toward this bill (for partial payments)
     items JSONB DEFAULT '[]', -- JSON array of line items: [{"name": "Rice", "quantity": 2, "unit": "kg", "unitPrice": 60, "totalPrice": 120}]
     image_url TEXT,
     pdf_url TEXT,
@@ -42,13 +43,13 @@ export const BUSINESS_RULES_CONTEXT = `
    - Always exclude cancelled bills: WHERE bills.payment_status != 'cancelled'.
    - Total Gross Revenue = SUM(bills.total_amount) WHERE bills.payment_status != 'cancelled'.
    - Cash / Settled Sales = SUM(bills.total_amount) WHERE bills.payment_status = 'paid'.
-   - Udhaar / Pending Debt = SUM(bills.total_amount) WHERE bills.payment_status = 'pending'.
+   - Udhaar / Pending Debt = SUM(bills.total_amount - COALESCE(bills.paid_amount, 0)) WHERE bills.payment_status = 'pending'.
    - "Udhaar", "Baki", "Due", "Pending", "Ivvali" all mean: bills.payment_status = 'pending'.
    - "Cash", "Paid", "Diya", "Settled", "Ichadu" all mean: bills.payment_status = 'paid'.
 
 2. CUSTOMER AGGREGATIONS & DEBT:
    - When asked for customer debt or who owes money:
-     SELECT c.id, c.name, c.phone, COALESCE(SUM(b.total_amount), 0) AS total_debt, COUNT(b.id) AS pending_bills_count
+     SELECT c.id, c.name, c.phone, COALESCE(SUM(b.total_amount - COALESCE(b.paid_amount, 0)), 0) AS total_debt, COUNT(b.id) AS pending_bills_count
      FROM customers c
      JOIN bills b ON c.id = b.customer_id
      WHERE b.payment_status = 'pending'

@@ -4,15 +4,10 @@ import { env } from '../../config/env.js';
 import { ExtractedBill } from './schemas.js';
 import { generateInvoicePdf, InvoiceItem } from '../invoicing/pdf-generator.js';
 import { uploadInvoicePdfToStorage } from '../invoicing/storage.js';
+import { resolveLanguagePack } from '../invoicing/languages.js';
 
 export interface DraftAndPendingResult {
-  customer: {
-    id: string;
-    name: string;
-    phone: string;
-    tier: 'existing' | 'new' | 'walkin';
-    outstandingDebt: number;
-  };
+  customer: ResolvedCustomer;
   bill: {
     id: string;
     bill_no?: number;
@@ -35,9 +30,11 @@ export interface StoredBillData {
   customer_id: string;
   customer_name: string;
   customer_phone: string;
+  customer_language?: string;
   customer_tier?: 'existing' | 'new' | 'walkin';
   outstanding_debt?: number;
   total_amount: number;
+  paid_amount?: number;
   items: unknown;
   payment_status: 'paid' | 'pending';
   image_url?: string | null;
@@ -52,6 +49,7 @@ export interface CustomerCardInfo {
   phone?: string;
   tier?: 'existing' | 'new' | 'walkin';
   outstandingDebt?: number;
+  ambiguousMatches?: Array<{ name: string; phone: string }>;
 }
 
 /**
@@ -96,43 +94,40 @@ async function safeSendTextMessage(
   }
 }
 
-export async function createDraftAndPendingAction(params: {
-  extractedBill: ExtractedBill;
-  mediaUrl?: string;
-  rawMessageId: string;
-  ownerPhone: string;
-  tenantId?: string | null;
-}): Promise<DraftAndPendingResult> {
-  const { extractedBill, mediaUrl, rawMessageId, ownerPhone, tenantId = null } = params;
+export interface ResolvedCustomer {
+  id: string;
+  name: string;
+  phone: string;
+  preferredLanguage?: string;
+  tier: 'existing' | 'new' | 'walkin';
+  outstandingDebt: number;
+  ambiguousMatches?: Array<{ name: string; phone: string }>;
+}
 
-  // 1. Determine Customer Tier and Identifiers
-  const rawCustomerName = extractedBill.customer.name?.trim() || '';
+/**
+ * Resolves an existing customer (Tier 1), creates a new customer (Tier 2),
+ * or falls back to Walk-in Customer (Tier 3) when no identifier is provided.
+ */
+async function resolveOrCreateCustomer(params: {
+  rawName?: string | null;
+  rawPhone?: string | null;
+  tenantId: string | null;
+}): Promise<ResolvedCustomer> {
+  const { tenantId } = params;
+  const rawCustomerName = params.rawName?.trim() || '';
   const isAnonymousName =
     !rawCustomerName ||
-    rawCustomerName.toLowerCase() === 'walk-in customer' ||
-    rawCustomerName.toLowerCase() === 'walk in customer' ||
-    rawCustomerName.toLowerCase() === 'walk-in' ||
-    rawCustomerName.toLowerCase() === 'walkin' ||
-    rawCustomerName.toLowerCase() === 'anonymous' ||
-    rawCustomerName.toLowerCase() === 'customer';
+    ['walk-in customer', 'walk in customer', 'walk-in', 'walkin', 'anonymous', 'customer'].includes(
+      rawCustomerName.toLowerCase()
+    );
 
-  const rawPhone = extractedBill.customer.phone?.replace(/[^0-9]/g, '') || '';
-  const normalizedPhone = normalizePhoneNumber(extractedBill.customer.phone);
+  const rawPhone = params.rawPhone?.replace(/[^0-9]/g, '') || '';
+  const normalizedPhone = normalizePhoneNumber(params.rawPhone || undefined);
   const hasValidPhone = normalizedPhone.length >= 7 || rawPhone.length >= 7;
   const hasNamedIdentifier = !isAnonymousName;
   const hasIdentifier = hasNamedIdentifier || hasValidPhone;
 
-  let customer: {
-    id: string;
-    name: string;
-    phone: string;
-    tier: 'existing' | 'new' | 'walkin';
-    outstandingDebt: number;
-  };
-
   if (!hasIdentifier) {
-    // Tier 3: Walk-in Customer (Anonymous - zero identifiers provided)
-    let walkinCust: { id: string; name: string; phone: string } | null = null;
     let walkinQuery = supabase
       .from('customers')
       .select('id, name, phone')
@@ -143,135 +138,151 @@ export async function createDraftAndPendingAction(params: {
     const { data: existingWalkin } = await walkinQuery.limit(1).maybeSingle();
 
     if (existingWalkin) {
-      walkinCust = existingWalkin;
-    } else {
-      const fallbackPhone = `walkin-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-      const { data: newWalkin, error: insertWalkinErr } = await supabase
-        .from('customers')
-        .insert({
-          tenant_id: tenantId,
-          name: 'Walk-in Customer',
-          phone: fallbackPhone,
-          preferred_language: 'en',
-        })
-        .select('id, name, phone')
-        .single();
-
-      if (insertWalkinErr || !newWalkin) {
-        throw new Error(`Failed to create walk-in customer: ${insertWalkinErr?.message || 'Unknown error'}`);
-      }
-      walkinCust = newWalkin;
-    }
-
-    customer = {
-      id: walkinCust.id,
-      name: 'Walk-in Customer',
-      phone: walkinCust.phone,
-      tier: 'walkin',
-      outstandingDebt: 0,
-    };
-  } else {
-    // Has identifier: Search for existing customer (Tier 1)
-    let existingCust: { id: string; name: string; phone: string } | null = null;
-
-    // 1a. Try lookup by phone if phone was provided
-    if (hasValidPhone) {
-      const last10 = normalizedPhone.slice(-10);
-      let phoneQuery = supabase.from('customers').select('id, name, phone');
-      if (tenantId) {
-        phoneQuery = phoneQuery.eq('tenant_id', tenantId);
-      }
-
-      if (last10.length === 10) {
-        phoneQuery = phoneQuery.or(`phone.eq.${normalizedPhone},phone.ilike.%${last10}`);
-      } else {
-        phoneQuery = phoneQuery.eq('phone', normalizedPhone);
-      }
-
-      const { data: byPhone, error: phoneErr } = await phoneQuery.limit(1).maybeSingle();
-      if (!phoneErr && byPhone) {
-        existingCust = byPhone;
-      }
-    }
-
-    // 1b. Try lookup by name (case-insensitive ILIKE) if not found by phone and name provided
-    if (!existingCust && hasNamedIdentifier) {
-      let nameQuery = supabase
-        .from('customers')
-        .select('id, name, phone')
-        .ilike('name', rawCustomerName);
-      if (tenantId) {
-        nameQuery = nameQuery.eq('tenant_id', tenantId);
-      }
-      const { data: byName, error: nameErr } = await nameQuery.limit(1).maybeSingle();
-
-      if (!nameErr && byName) {
-        existingCust = byName;
-      }
-    }
-
-    if (existingCust) {
-      // Tier 1: Existing Customer
-      // Fetch current total_debt from unpaid bills (payment_status = 'pending')
-      const { data: unpaidBills } = await supabase
-        .from('bills')
-        .select('total_amount')
-        .eq('customer_id', existingCust.id)
-        .eq('payment_status', 'pending');
-
-      const totalDebt = (unpaidBills || []).reduce(
-        (sum, b) => sum + (Number(b.total_amount) || 0),
-        0
-      );
-
-      customer = {
-        id: existingCust.id,
-        name: existingCust.name,
-        phone: existingCust.phone,
-        tier: 'existing',
-        outstandingDebt: totalDebt,
-      };
-    } else {
-      // Tier 2: New Customer Onboarded (Identifier provided but not in DB)
-      const preferredLang =
-        extractedBill.detectedLanguage === 'te'
-          ? 'Telugu'
-          : extractedBill.detectedLanguage === 'hi'
-          ? 'Hindi'
-          : 'English';
-
-      const customerName = hasNamedIdentifier
-        ? rawCustomerName
-        : `Customer ${rawPhone.slice(-4) || 'New'}`;
-
-      const customerPhone = normalizedPhone && normalizedPhone.length >= 7
-        ? normalizedPhone
-        : `newcust-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-
-      const { data: newCustomer, error: insertCustErr } = await supabase
-        .from('customers')
-        .insert({
-          tenant_id: tenantId,
-          name: customerName,
-          phone: customerPhone,
-          preferred_language: preferredLang,
-        })
-        .select('id, name, phone')
-        .single();
-
-      if (insertCustErr || !newCustomer) {
-        throw new Error(`Failed to create new customer: ${insertCustErr?.message || 'Unknown error'}`);
-      }
-
-      customer = {
-        id: newCustomer.id,
-        name: newCustomer.name,
-        phone: newCustomer.phone,
-        tier: 'new',
+      return {
+        id: existingWalkin.id,
+        name: 'Walk-in Customer',
+        phone: existingWalkin.phone,
+        tier: 'walkin',
         outstandingDebt: 0,
       };
     }
+
+    const fallbackPhone = `walkin-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    const { data: newWalkin, error: insertWalkinErr } = await supabase
+      .from('customers')
+      .insert({
+        tenant_id: tenantId,
+        name: 'Walk-in Customer',
+        phone: fallbackPhone,
+        preferred_language: 'en',
+      })
+      .select('id, name, phone')
+      .single();
+
+    if (insertWalkinErr || !newWalkin) {
+      throw new Error(`Failed to create walk-in customer: ${insertWalkinErr?.message || 'Unknown error'}`);
+    }
+
+    return {
+      id: newWalkin.id,
+      name: 'Walk-in Customer',
+      phone: newWalkin.phone,
+      tier: 'walkin',
+      outstandingDebt: 0,
+    };
   }
+
+  let existingCust: { id: string; name: string; phone: string; preferred_language?: string } | null = null;
+  let ambiguousMatches: Array<{ name: string; phone: string }> | undefined;
+
+  if (hasValidPhone) {
+    const last10 = normalizedPhone.slice(-10);
+    let phoneQuery = supabase.from('customers').select('id, name, phone, preferred_language');
+    if (tenantId) {
+      phoneQuery = phoneQuery.eq('tenant_id', tenantId);
+    }
+    phoneQuery =
+      last10.length === 10
+        ? phoneQuery.or(`phone.eq.${normalizedPhone},phone.ilike.%${last10}`)
+        : phoneQuery.eq('phone', normalizedPhone);
+
+    const { data: byPhone, error: phoneErr } = await phoneQuery.limit(1).maybeSingle();
+    if (!phoneErr && byPhone) {
+      existingCust = byPhone;
+    }
+  }
+
+  if (!existingCust && hasNamedIdentifier) {
+    let nameQuery = supabase
+      .from('customers')
+      .select('id, name, phone, preferred_language')
+      .ilike('name', rawCustomerName);
+    if (tenantId) {
+      nameQuery = nameQuery.eq('tenant_id', tenantId);
+    }
+    const { data: byNames, error: nameErr } = await nameQuery.limit(3);
+    if (!nameErr && byNames && byNames.length > 0) {
+      existingCust = byNames[0] || null;
+      if (byNames.length > 1) {
+        ambiguousMatches = byNames.map((m) => ({ name: m.name, phone: m.phone }));
+      }
+    }
+  }
+
+  if (existingCust) {
+    const { data: unpaidBills } = await supabase
+      .from('bills')
+      .select('total_amount, paid_amount')
+      .eq('customer_id', existingCust.id)
+      .eq('payment_status', 'pending');
+
+    const totalDebt = (unpaidBills || []).reduce(
+      (sum, b) => sum + Math.max(0, (Number(b.total_amount) || 0) - (Number((b as { paid_amount?: number }).paid_amount) || 0)),
+      0
+    );
+
+    return {
+      id: existingCust.id,
+      name: existingCust.name,
+      phone: existingCust.phone,
+      preferredLanguage: existingCust.preferred_language || 'English',
+      tier: 'existing',
+      outstandingDebt: totalDebt,
+      ambiguousMatches,
+    };
+  }
+
+  const customerName = hasNamedIdentifier ? rawCustomerName : `Customer ${rawPhone.slice(-4) || 'New'}`;
+  const customerPhone =
+    normalizedPhone && normalizedPhone.length >= 7
+      ? normalizedPhone
+      : `newcust-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+
+  const { data: newCustomer, error: insertCustErr } = await supabase
+    .from('customers')
+    .insert({
+      tenant_id: tenantId,
+      name: customerName,
+      phone: customerPhone,
+      preferred_language: 'English',
+    })
+    .select('id, name, phone')
+    .single();
+
+  if (insertCustErr || !newCustomer) {
+    throw new Error(`Failed to create new customer: ${insertCustErr?.message || 'Unknown error'}`);
+  }
+
+  return {
+    id: newCustomer.id,
+    name: newCustomer.name,
+    phone: newCustomer.phone,
+    tier: 'new',
+    outstandingDebt: 0,
+  };
+}
+
+export async function createDraftAndPendingAction(params: {
+  extractedBill: ExtractedBill;
+  mediaUrl?: string;
+  rawMessageId: string;
+  ownerPhone: string;
+  tenantId?: string | null;
+}): Promise<DraftAndPendingResult> {
+  const { extractedBill, mediaUrl, rawMessageId, ownerPhone, tenantId = null } = params;
+
+  const customer = await resolveOrCreateCustomer({
+    rawName: extractedBill.customer.name,
+    rawPhone: extractedBill.customer.phone,
+    tenantId,
+  });
+
+  const initialPaidAmount =
+    extractedBill.paidAmount !== undefined
+      ? Math.min(extractedBill.totalAmount, extractedBill.paidAmount)
+      : extractedBill.paymentStatus === 'paid'
+        ? extractedBill.totalAmount
+        : 0;
 
   // 2. Insert draft bill into bills table
   const { data: newBill, error: billErr } = await supabase
@@ -280,6 +291,7 @@ export async function createDraftAndPendingAction(params: {
       tenant_id: tenantId,
       customer_id: customer.id,
       total_amount: extractedBill.totalAmount,
+      paid_amount: initialPaidAmount,
       items: extractedBill.items,
       image_url: mediaUrl || null,
       payment_status: extractedBill.paymentStatus,
@@ -316,9 +328,11 @@ export async function createDraftAndPendingAction(params: {
     customer_id: customer.id,
     customer_name: customer.name,
     customer_phone: customer.phone,
+    customer_language: customer.preferredLanguage || 'English',
     customer_tier: customer.tier,
     outstanding_debt: customer.outstandingDebt,
     total_amount: Number(newBill.total_amount),
+    paid_amount: initialPaidAmount,
     items: extractedBill.items,
     payment_status: extractedBill.paymentStatus,
     image_url: mediaUrl || null,
@@ -407,32 +421,55 @@ export async function sendConfirmationList(params: {
 
   const billNumberText = bill.bill_no ? ` #${bill.bill_no}` : '';
 
+  const duplicateWarning =
+    customerInfo?.ambiguousMatches && customerInfo.ambiguousMatches.length > 1
+      ? `⚠️ *Multiple matches for "${customerName}":* ${customerInfo.ambiguousMatches
+          .map((m) => `${m.name} (${m.phone})`)
+          .join(', ')}.\n_Reply "customer ${customerName} <phone>" to pick the exact person._`
+      : '';
+
+  const partialPaidLine =
+    extractedBill.paidAmount &&
+    extractedBill.paidAmount > 0 &&
+    extractedBill.paidAmount < extractedBill.totalAmount
+      ? `💵 *Paid Now:* ₹${extractedBill.paidAmount} | *Balance:* ₹${extractedBill.totalAmount - extractedBill.paidAmount}`
+      : '';
+
   // 1. Title
   const title = `📝 Confirm Bill for ${customerName}${billNumberText}`;
 
   // 2. Description: Formatted summary card with 3-tier customer info
   const description = [
     customerLine,
+    duplicateWarning,
     `🛒 *Items:*`,
     itemsText,
     amountWarning,
     `💰 *Total Amount:* ₹${extractedBill.totalAmount}`,
+    partialPaidLine,
     `📌 *Detected Status:* ${statusLabel}`,
   ]
     .filter((line) => line !== '')
     .join('\n');
 
   // 3. Send clean, well-formatted WhatsApp text summary card with explicit reply instructions
-  const cardText = [
-    `*${title}*`,
-    '',
-    description,
-    '',
-    '👉 *Reply with:*',
-    '• *1* (or *paid* / *settled* / *jama*) ➔ Confirm Paid',
-    '• *2* (or *udhaar* / *pending* / *baki*) ➔ Confirm Udhaar',
-    '• *3* (or *cancel* / *reject* / *discard*) ➔ Discard Draft',
-  ].join('\n');
+  const replyLines =
+    tier === 'walkin'
+      ? [
+          '👉 *Reply with:*',
+          '• *1* (or *paid* / *1n* silent) ➔ Confirm Paid',
+          '• *3* (or *cancel* / *discard*) ➔ Discard Draft',
+          '_Tip: Udhaar is disabled for Walk-in Customers._',
+        ]
+      : [
+          '👉 *Reply with:*',
+          '• *1* (or *paid* / *settled* / *jama*) ➔ Confirm Paid',
+          '• *2* (or *udhaar* / *pending* / *baki*) ➔ Confirm Udhaar',
+          '• *3* (or *cancel* / *reject* / *discard*) ➔ Discard Draft',
+          '_(Reply *1n* or *2n* to save without sending PDF to customer)_',
+        ];
+
+  const cardText = [`*${title}*`, '', description, '', ...replyLines].join('\n');
 
   await safeSendTextMessage(ownerPhone, cardText, instance);
   return { success: true };
@@ -457,6 +494,9 @@ async function generateAndSendInvoice(params: {
   paymentStatus: 'paid' | 'pending';
   ownerPhone: string;
   instance?: string;
+  storeName?: string;
+  skipCustomerDispatch?: boolean;
+  customerLanguage?: string;
 }): Promise<void> {
   const {
     billId,
@@ -468,6 +508,9 @@ async function generateAndSendInvoice(params: {
     paymentStatus,
     ownerPhone: _ownerPhone,
     instance = env.BILLING_INSTANCE_NAME,
+    storeName,
+    skipCustomerDispatch = false,
+    customerLanguage,
   } = params;
 
   // Zero-amount guardrail: Never generate or dispatch PDF invoices if total_amount <= 0
@@ -483,6 +526,7 @@ async function generateAndSendInvoice(params: {
     const pdfBuffer = await generateInvoicePdf({
       billNo: billNo || '1',
       date: new Date(),
+      storeName,
       customer: {
         name: customerName,
         phone: customerPhone,
@@ -502,15 +546,21 @@ async function generateAndSendInvoice(params: {
     const cleanBillNo = billNo ? `#${billNo}` : '';
     const pdfBase64 = pdfBuffer.toString('base64');
 
-    // 3. Dispatch PDF exclusively to customer if a legitimate, deliverable phone exists
+    // 3. Dispatch PDF exclusively to customer if a legitimate, deliverable phone exists and dispatch is not skipped
     const hasDeliverableCustomerPhone = isValidDeliverablePhone(customerPhone);
 
-    if (hasDeliverableCustomerPhone && customerPhone) {
+    if (skipCustomerDispatch) {
+      console.info(
+        `[Invoice Engine] Bill ${cleanBillNo}: Silent confirmation requested; PDF saved to storage without WhatsApp dispatch: ${invoiceUrl}`
+      );
+    } else if (hasDeliverableCustomerPhone && customerPhone) {
       const cleanCustomerPhone = normalizePhoneNumber(customerPhone);
-      const customerGreeting =
-        paymentStatus === 'paid'
-          ? `🧾 *Tax Invoice / Receipt ${cleanBillNo}*\nDear ${customerName}, here is your receipt for Rs. ${totalAmount}. Payment received with thanks!`
-          : `🧾 *Invoice ${cleanBillNo}*\nDear ${customerName}, here is your invoice for Rs. ${totalAmount} recorded as Pending Udhaar. Thank you!`;
+      const customerGreeting = resolveLanguagePack(customerLanguage).formatInvoiceCaption({
+        billNo: cleanBillNo,
+        customerName,
+        totalAmount,
+        paymentStatus,
+      });
 
       try {
         await evolution.sendMedia(instance, {
@@ -554,8 +604,16 @@ export async function handleButtonConfirmation(params: {
   selectedButtonId: string;
   senderPhone: string;
   instance?: string;
+  storeName?: string;
+  skipCustomerDispatch?: boolean;
 }): Promise<{ success: boolean; message: string }> {
-  const { selectedButtonId, senderPhone, instance = env.BILLING_INSTANCE_NAME } = params;
+  const {
+    selectedButtonId,
+    senderPhone,
+    instance = env.BILLING_INSTANCE_NAME,
+    storeName,
+    skipCustomerDispatch = false,
+  } = params;
 
   // Match pattern: action_(paid|pending|reject)_(actionId)
   const match = selectedButtonId.match(/^action_(paid|pending|reject)_(.+)$/);
@@ -627,7 +685,7 @@ export async function handleButtonConfirmation(params: {
     if (billId) {
       await supabase
         .from('bills')
-        .update({ payment_status: 'paid' })
+        .update({ payment_status: 'paid', paid_amount: totalAmount })
         .eq('id', billId);
     }
 
@@ -647,6 +705,8 @@ export async function handleButtonConfirmation(params: {
     let confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}).`;
     if (totalAmount <= 0) {
       confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). (No invoice generated for ₹0 amount).`;
+    } else if (skipCustomerDispatch) {
+      confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). PDF saved silently (not sent to customer).`;
     } else if (hasDeliverableCustomerPhone) {
       confirmationText = `✅ Bill ${billNo} for ${customerName} confirmed as PAID (Rs. ${totalAmount}). PDF invoice delivered to customer.`;
     } else {
@@ -668,6 +728,9 @@ export async function handleButtonConfirmation(params: {
           paymentStatus: 'paid',
           ownerPhone: senderPhone,
           instance,
+          storeName,
+          skipCustomerDispatch,
+          customerLanguage: billData.customer_language,
         }).catch((err) => console.error('[Invoice Background Hook Error]:', err));
       });
     }
@@ -679,7 +742,7 @@ export async function handleButtonConfirmation(params: {
     if (billId) {
       await supabase
         .from('bills')
-        .update({ payment_status: 'pending' })
+        .update({ payment_status: 'pending', paid_amount: billData.paid_amount ?? 0 })
         .eq('id', billId);
     }
 
@@ -699,6 +762,8 @@ export async function handleButtonConfirmation(params: {
     let confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}).`;
     if (totalAmount <= 0) {
       confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). (No invoice generated for ₹0 amount).`;
+    } else if (skipCustomerDispatch) {
+      confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). PDF saved silently (not sent to customer).`;
     } else if (hasDeliverableCustomerPhone) {
       confirmationText = `⏳ Bill ${billNo} for ${customerName} confirmed as UDHAAR (Rs. ${totalAmount}). PDF invoice delivered to customer.`;
     } else {
@@ -720,6 +785,9 @@ export async function handleButtonConfirmation(params: {
           paymentStatus: 'pending',
           ownerPhone: senderPhone,
           instance,
+          storeName,
+          skipCustomerDispatch,
+          customerLanguage: billData.customer_language,
         }).catch((err) => console.error('[Invoice Background Hook Error]:', err));
       });
     }
@@ -754,5 +822,96 @@ export async function handleButtonConfirmation(params: {
   }
 
   return { success: false, message: 'Unrecognized action choice' };
+}
+
+/**
+ * Attaches or updates the customer on the currently active awaiting_confirmation draft
+ * (e.g. "customer Ramesh 9876543210") and re-sends the updated confirmation card.
+ */
+export async function attachCustomerToActiveDraft(params: {
+  rawCustomerInput: string;
+  ownerPhone: string;
+  instance: string;
+  tenantId?: string | null;
+}): Promise<boolean> {
+  const { rawCustomerInput, ownerPhone, instance, tenantId = null } = params;
+
+  let pendingQuery = supabase
+    .from('pending_actions')
+    .select('*')
+    .eq('status', 'awaiting_confirmation');
+  if (tenantId) {
+    pendingQuery = pendingQuery.eq('tenant_id', tenantId);
+  }
+  const { data: latestPending } = await pendingQuery
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!latestPending) {
+    await safeSendTextMessage(ownerPhone, 'No pending bill awaiting confirmation.', instance);
+    return true;
+  }
+
+  const phoneMatch = rawCustomerInput.match(/(\+?\d[\d\s-]{8,14}\d)/);
+  const rawPhone = phoneMatch ? phoneMatch[1] : undefined;
+  const rawName = (phoneMatch ? rawCustomerInput.replace(phoneMatch[0], '') : rawCustomerInput).trim();
+
+  if (!rawName && !rawPhone) {
+    await safeSendTextMessage(
+      ownerPhone,
+      '⚠️ Please specify a customer name or phone (e.g. "customer Ramesh 9876543210").',
+      instance
+    );
+    return true;
+  }
+
+  const customer = await resolveOrCreateCustomer({
+    rawName,
+    rawPhone,
+    tenantId,
+  });
+
+  const billData = (latestPending.bill_data as StoredBillData) || {};
+  if (billData.bill_id) {
+    await supabase.from('bills').update({ customer_id: customer.id }).eq('id', billData.bill_id);
+  }
+
+  const updatedBillData: StoredBillData = {
+    ...billData,
+    customer_id: customer.id,
+    customer_name: customer.name,
+    customer_phone: customer.phone,
+    customer_tier: customer.tier,
+    outstanding_debt: customer.outstandingDebt,
+  };
+
+  await supabase
+    .from('pending_actions')
+    .update({ bill_data: updatedBillData })
+    .eq('whatsapp_message_id', latestPending.whatsapp_message_id);
+
+  const items = Array.isArray(billData.items) ? (billData.items as ExtractedBill['items']) : [];
+  await sendConfirmationList({
+    ownerPhone,
+    bill: {
+      id: billData.bill_id,
+      bill_no: billData.bill_no,
+      total_amount: billData.total_amount ?? 0,
+    },
+    pendingActionId: latestPending.whatsapp_message_id,
+    extractedBill: {
+      customer: { name: customer.name, phone: customer.phone },
+      items,
+      totalAmount: billData.total_amount ?? 0,
+      paymentStatus: billData.payment_status || 'pending',
+      detectedLanguage: 'en',
+      rawTranscriptionOrOcr: billData.raw_transcription || '',
+    },
+    customerInfo: customer,
+    instance,
+  });
+
+  return true;
 }
 
