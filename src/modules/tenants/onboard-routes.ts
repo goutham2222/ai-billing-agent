@@ -228,6 +228,9 @@ export async function onboardRoutes(
       return reply.code(401).send({ error: 'Unauthorized' });
     }
     const { instance } = request.params as { instance: string };
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(instance)) {
+      return reply.code(400).send({ error: 'Invalid instance name' });
+    }
     const { number } = request.query as { number?: string };
     const resp = await evoHttp.get<{ base64?: string; pairingCode?: string }>(
       `/instance/connect/${instance}`,
@@ -244,6 +247,9 @@ export async function onboardRoutes(
       return reply.code(401).send({ error: 'Unauthorized' });
     }
     const { instance } = request.params as { instance: string };
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(instance)) {
+      return reply.code(400).send({ error: 'Invalid instance name' });
+    }
     const resp = await evoHttp.get<{ instance?: { state?: string } }>(
       `/instance/connectionState/${instance}`
     );

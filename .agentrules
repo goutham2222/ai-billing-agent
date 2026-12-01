@@ -7,14 +7,19 @@
 - Security: Never expose `SUPABASE_SERVICE_ROLE_KEY` to public clients. The Manager Bot Text-to-SQL logic must connect via a strictly read-only PostgreSQL role.
 - Multilingual Normalization: Support English, Hindi, and Telugu. Map terms like "baki", "udhaar", or "pending" explicitly to `payment_status: 'pending'`.
 
-## Error Resolution Logging Protocol
+## Universal Error & Defect Logging Protocol
 
-- Whenever you encounter an error (compilation, runtime, API failure, logic bug, or dependency mismatch) and subsequently resolve it successfully:
-  - Immediately log the resolution into a dedicated root markdown file named `DEBUG_LOG.md`.
-  - Format each entry strictly as:
-    ### [Short Descriptive Heading of the Issue]
-    **Resolution Summary:** A single concise paragraph stating what caused the failure, the exact file or logic affected, and how the fix was implemented.
-  - Append new entries to the end of `DEBUG_LOG.md` without overwriting prior entries.
+- The agent must maintain `DEBUG_LOG.md` in the project root as a permanent record of all bugs, compile errors, runtime issues, and UI/UX defects resolved.
+- Whenever an issue is identified and fixed, append a new entry to `DEBUG_LOG.md` sequentially (`[ERR-001]`, `[ERR-002]`, etc.) using this exact structure:
+
+    ### [ERR-XXX] <Descriptive Title>
+
+    - **Timestamp:** <Current Date or Phase>
+    - **Component:** <File path(s) involved>
+    - **Technical Issue:** <Technical root cause or broken error behavior>
+    - **Resolution:** <Exact code / styles fix implemented>
+    - **In Plain English:** <Clear, accessible summary of what broke and how it was fixed>
+- Never overwrite existing entries; always append.
 
 ## Git Commit & GitHub Push Protocol
 

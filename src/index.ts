@@ -26,14 +26,14 @@ async function bootstrap() {
     },
   });
 
-  // Rate limiting on webhook routes (skip /health)
-  const webhookLimiter = new InMemoryRateLimiter(120, 60_000);
+  // Rate limiting on webhook and onboarding routes (skip /health)
+  const apiLimiter = new InMemoryRateLimiter(120, 60_000);
   server.addHook('onRequest', async (request, reply) => {
-    if (!request.url.startsWith('/webhook')) {
+    if (!request.url.startsWith('/webhook') && !request.url.startsWith('/onboard')) {
       return;
     }
     const clientIp = request.ip || 'unknown';
-    const result = webhookLimiter.isAllowed(clientIp);
+    const result = apiLimiter.isAllowed(clientIp);
     reply.header('X-RateLimit-Remaining', String(result.remaining));
     if (!result.allowed) {
       reply.header('Retry-After', String(result.retryAfterSeconds));

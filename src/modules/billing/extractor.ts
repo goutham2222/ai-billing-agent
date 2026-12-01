@@ -166,9 +166,8 @@ export async function extractBillFromMedia(input: ExtractBillInput): Promise<Ext
   }
   contents.push(promptText);
 
-  // 3. Call Gemini with enforced structured JSON
+  // 3. Call Gemini with enforced structured JSON (uses env.GEMINI_MODEL with automatic fallback)
   const rawResult = await generateStructuredJson<Record<string, unknown>>({
-    model: 'gemini-1.5-flash',
     systemInstruction: BILLING_EXTRACTION_SYSTEM_PROMPT,
     contents,
     temperature: 0.1,

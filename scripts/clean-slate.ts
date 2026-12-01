@@ -85,8 +85,9 @@ async function cleanSlate(): Promise<void> {
   console.log('📦 Step 1: Clearing Database Tables & Sequences...');
 
   let directPgSuccess = false;
-  if (env.READONLY_DATABASE_URL) {
-    const connectionString = normalizeDatabaseUrl(env.READONLY_DATABASE_URL);
+  const pgUrl = env.ADMIN_DATABASE_URL || env.READONLY_DATABASE_URL;
+  if (pgUrl) {
+    const connectionString = normalizeDatabaseUrl(pgUrl);
     const client = new Client({
       connectionString,
       ssl: { rejectUnauthorized: false },
