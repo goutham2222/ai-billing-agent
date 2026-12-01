@@ -134,19 +134,20 @@ openssl rand -hex 24
 
 ---
 
-### Step 3: Database Setup (Automatic vs. Manual SQL)
+### Step 3: Initialize Database & Read-Only User
 
-1. **Tables & Storage Buckets (Automatic)**:
-   - `tenants`, `customers`, `bills`, `pending_actions`, and Storage buckets (`billing-media`, `invoices`) are created **automatically** on server boot when `ADMIN_DATABASE_URL` is set.
-   - To run it manually anytime:
-     ```bash
-     npm run db:migrate
-     ```
-2. **Read-Only Analytics User (Manual SQL — Run Once in Supabase SQL Editor)**:
-   - Paste and run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql) in **Supabase → SQL Editor**, then set a strong password:
+1. **Create Tables & Storage Buckets** (uses `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `ADMIN_DATABASE_URL` from `.env`):
+   ```bash
+   npm run db:migrate
+   ```
+   This idempotently creates `tenants`, `customers`, `bills`, `pending_actions`, and the `billing-media` + `invoices` buckets.
+2. **Create Read-Only Analytics User** (run once in **Supabase → SQL Editor** after Step 3.1):
+   - Paste and run [`docs/MIGRATION_READONLY.sql`](docs/MIGRATION_READONLY.sql), then set a strong password (and grant access to `tenants`):
      ```sql
      ALTER ROLE readonly_user WITH PASSWORD 'YOUR_READONLY_PASSWORD';
+     GRANT SELECT ON TABLE public.tenants TO readonly_user;
      ```
+   - Now paste your `READONLY_DATABASE_URL` into `.env`.
 
 ---
 
