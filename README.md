@@ -99,9 +99,13 @@ npm install
 
 ---
 
-### Step 2: Gather Credentials & Fill `.env`
+### Step 2: Create Supabase Project & Gather Credentials
 
-Create a free project on [Supabase](https://supabase.com) (leave all scaling add-ons, Auth, Edge Functions, and Realtime **OFF**—merchants do not need Supabase Auth accounts).
+1. **Create a free Supabase project** at [supabase.com/dashboard](https://supabase.com/dashboard):
+   - Click **New project**, select your organization, enter a **Project name** and **Database password** *(save this password for `ADMIN_DATABASE_URL`)*, choose a region close to your Azure region (e.g. `East US`), and click **Create new project**.
+   - Leave all scaling add-ons, Auth, Edge Functions, and Realtime **OFF** (merchants do not need Supabase Auth accounts).
+
+2. **Fill in `.env`** using the table below:
 
 | `.env` Variable | Where to Get It | Notes |
 | :--- | :--- | :--- |
