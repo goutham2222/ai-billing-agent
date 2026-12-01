@@ -1,25 +1,8 @@
 import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { env } from '../config/env.js';
+import { normalizeDatabaseUrl } from './db-url.js';
 
-/**
- * Normalizes PostgreSQL connection string by handling bracketed passwords
- * and properly encoding special URI characters.
- */
-export function normalizeDatabaseUrl(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.password) {
-      let pw = decodeURIComponent(parsed.password);
-      if (pw.startsWith('[') && pw.endsWith(']')) {
-        pw = pw.slice(1, -1);
-      }
-      parsed.password = encodeURIComponent(pw);
-    }
-    return parsed.toString();
-  } catch {
-    return rawUrl;
-  }
-}
+export { normalizeDatabaseUrl };
 
 let poolInstance: Pool | null = null;
 

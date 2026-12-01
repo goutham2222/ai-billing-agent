@@ -1,8 +1,10 @@
+import dotenv from 'dotenv';
 import { Client } from 'pg';
+import { createClient } from '@supabase/supabase-js';
 import type { FastifyBaseLogger } from 'fastify';
-import { env } from '../config/env.js';
-import { supabase } from '../lib/supabase.js';
-import { normalizeDatabaseUrl } from '../lib/db-readonly.js';
+import { normalizeDatabaseUrl } from '../lib/db-url.js';
+
+dotenv.config();
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS public.tenants (
@@ -56,6 +58,18 @@ CREATE INDEX IF NOT EXISTS idx_pending_actions_tenant_status ON public.pending_a
 `;
 
 async function ensureStorageBuckets(log?: FastifyBaseLogger): Promise<void> {
+  const supabaseUrl = process.env.SUPABASE_URL?.trim();
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const mediaBucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'billing-media';
+
+  if (!supabaseUrl || !supabaseKey) {
+    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required in .env');
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
   const { data: buckets, error } = await supabase.storage.listBuckets();
   if (error) {
     log?.warn({ err: error.message }, '[Migration] Could not list Supabase Storage buckets');
@@ -64,9 +78,17 @@ async function ensureStorageBuckets(log?: FastifyBaseLogger): Promise<void> {
 
   const requiredBuckets = [
     {
-      name: env.SUPABASE_STORAGE_BUCKET,
+      name: mediaBucket,
       public: false,
-      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'audio/ogg', 'audio/opus', 'audio/mpeg', 'application/pdf'],
+      allowedMimeTypes: [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'audio/ogg',
+        'audio/opus',
+        'audio/mpeg',
+        'application/pdf',
+      ],
       fileSizeLimit: 25 * 1024 * 1024,
     },
     {
@@ -97,13 +119,14 @@ async function ensureStorageBuckets(log?: FastifyBaseLogger): Promise<void> {
 }
 
 async function ensureDatabaseSchema(log?: FastifyBaseLogger): Promise<void> {
-  if (!env.ADMIN_DATABASE_URL) {
+  const adminDbUrl = process.env.ADMIN_DATABASE_URL?.trim();
+  if (!adminDbUrl) {
     log?.info('[Migration] ADMIN_DATABASE_URL not set; skipping automatic SQL schema migration');
     return;
   }
 
   const client = new Client({
-    connectionString: normalizeDatabaseUrl(env.ADMIN_DATABASE_URL),
+    connectionString: normalizeDatabaseUrl(adminDbUrl),
     ssl: { rejectUnauthorized: false },
     connectionTimeoutMillis: 10000,
   });
@@ -111,7 +134,7 @@ async function ensureDatabaseSchema(log?: FastifyBaseLogger): Promise<void> {
   try {
     await client.connect();
     await client.query(SCHEMA_SQL);
-    log?.info('✅ [Migration] Verified/applied PostgreSQL schema (customers, bills, pending_actions)');
+    log?.info('✅ [Migration] Verified/applied PostgreSQL schema (tenants, customers, bills, pending_actions)');
   } finally {
     await client.end().catch(() => undefined);
   }
