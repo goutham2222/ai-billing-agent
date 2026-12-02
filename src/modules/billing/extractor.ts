@@ -56,6 +56,7 @@ CRITICAL VERNACULAR DEBT MAPPING RULES:
    - If no customer name is identified, set name to "Walk-in Customer".
 
 3. ACCURATE ARITHMETIC & PARTIAL PAYMENTS:
+   - KIRANA SHORTHAND PRICING: In phrases like "2 rice 120" or "2kg sugar 90", the trailing number is the LINE TOTAL for that item (e.g. quantity: 2, unit: "kg", totalPrice: 120, unitPrice: 60), UNLESS an explicit per-unit rate is stated (e.g. "120/kg", "120 per kg", "@ 120", "each 120").
    - If only an item price is spoken (e.g. "Rice 120"), assume quantity: 1, totalPrice: 120.
    - Ensure totalAmount equals the sum of all item totalPrices unless an explicit grand total is specified.
    - If a partial payment is mentioned (e.g. "Bill 500, paid 300, baki 200"), set totalAmount: 500, paidAmount: 300, paymentStatus: 'pending'. If fully paid, set paidAmount equal to totalAmount; if fully udhaar, set paidAmount: 0.

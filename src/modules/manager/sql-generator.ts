@@ -156,24 +156,34 @@ export async function generateSqlFromQuestion(
   const tenantRule = tenantId
     ? `\n8. MULTI-TENANT ISOLATION (MANDATORY): Filter EVERY table queried (customers, bills, pending_actions) with tenant_id = '${tenantId}'.`
     : '';
+  const tenantPromptSuffix = tenantId
+    ? `\nIMPORTANT: You MUST include \`tenant_id = '${tenantId}'\` in the WHERE clause of EVERY table queried.`
+    : '';
 
-  const result = await generateStructuredJson<SqlGenerationResult>({
-    systemInstruction: `${SYSTEM_INSTRUCTION}${tenantRule}`,
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: `Store Manager Question: "${question}"` }],
-      },
-    ],
-    temperature: 0.1,
-  });
+  const requestSql = async (promptText: string): Promise<SqlGenerationResult> =>
+    generateStructuredJson<SqlGenerationResult>({
+      systemInstruction: `${SYSTEM_INSTRUCTION}${tenantRule}`,
+      contents: [{ role: 'user', parts: [{ text: promptText }] }],
+      temperature: 0.1,
+    });
+
+  let result = await requestSql(`Store Manager Question: "${question}"${tenantPromptSuffix}`);
 
   if (!result || !result.sql) {
     throw new Error('Gemini failed to generate SQL query');
   }
 
-  // Run through strict guardrails
-  const validation = validateAndSanitizeSql(result.sql);
+  let validation = validateAndSanitizeSql(result.sql);
+  if (tenantId && validation.isValid && validation.sanitizedSql && !validation.sanitizedSql.includes(tenantId)) {
+    // Retry once if the model omitted the mandatory tenant_id filter (common on non-English queries)
+    result = await requestSql(
+      `Store Manager Question: "${question}"\nYour previous SQL omitted the required tenant filter. Rewrite it as a single SELECT query that includes \`tenant_id = '${tenantId}'\` in the WHERE clause.`
+    );
+    if (result?.sql) {
+      validation = validateAndSanitizeSql(result.sql);
+    }
+  }
+
   if (!validation.isValid || !validation.sanitizedSql) {
     throw new Error(
       `Generated SQL failed safety validation: ${validation.reason || 'Unknown guardrail violation'}`

@@ -305,26 +305,7 @@ export async function createDraftAndPendingAction(params: {
         ? extractedBill.totalAmount
         : 0;
 
-  // 2. Insert draft bill into bills table
-  const { data: newBill, error: billErr } = await supabase
-    .from('bills')
-    .insert({
-      tenant_id: tenantId,
-      customer_id: customer.id,
-      total_amount: extractedBill.totalAmount,
-      paid_amount: initialPaidAmount,
-      items: extractedBill.items,
-      image_url: mediaUrl || null,
-      payment_status: extractedBill.paymentStatus,
-    })
-    .select('*')
-    .single();
-
-  if (billErr || !newBill) {
-    throw new Error(`Failed to create draft bill: ${billErr?.message || 'Unknown error'}`);
-  }
-
-  // 3. Stale Action Guardrail: Enforce strictly <= 1 active pending action per owner
+  // 2. Stale Action Guardrail: Enforce strictly <= 1 active pending action per owner
   // Automatically mark any older unconfirmed awaiting_confirmation actions as 'superseded'
   const last10Owner = ownerPhone ? ownerPhone.slice(-10) : '';
   if (last10Owner.length === 10) {
@@ -341,18 +322,17 @@ export async function createDraftAndPendingAction(params: {
       .eq('owner_phone', ownerPhone);
   }
 
-  // 4. Create Pending Action in pending_actions table
+  // 3. Persist draft ONLY in pending_actions until confirmed (prevents unconfirmed ghost rows in bills)
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   const billData: StoredBillData = {
-    bill_id: newBill.id,
-    bill_no: newBill.bill_no,
+    bill_id: '',
     customer_id: customer.id,
     customer_name: customer.name,
     customer_phone: customer.phone,
     customer_language: customer.preferredLanguage || 'English',
     customer_tier: customer.tier,
     outstanding_debt: customer.outstandingDebt,
-    total_amount: Number(newBill.total_amount),
+    total_amount: extractedBill.totalAmount,
     paid_amount: initialPaidAmount,
     items: extractedBill.items,
     payment_status: extractedBill.paymentStatus,
@@ -380,7 +360,14 @@ export async function createDraftAndPendingAction(params: {
 
   return {
     customer,
-    bill: newBill,
+    bill: {
+      id: '',
+      customer_id: customer.id,
+      total_amount: extractedBill.totalAmount,
+      payment_status: extractedBill.paymentStatus,
+      items: extractedBill.items,
+      image_url: mediaUrl || null,
+    },
     pendingAction,
   };
 }
@@ -442,13 +429,6 @@ export async function sendConfirmationList(params: {
 
   const billNumberText = bill.bill_no ? ` #${bill.bill_no}` : '';
 
-  const duplicateWarning =
-    customerInfo?.ambiguousMatches && customerInfo.ambiguousMatches.length > 1
-      ? `⚠️ *Multiple matches for "${customerName}":* ${customerInfo.ambiguousMatches
-          .map((m) => `${m.name} (${m.phone})`)
-          .join(', ')}.\n_Reply "customer ${customerName} <phone>" to pick the exact person._`
-      : '';
-
   const partialPaidLine =
     extractedBill.paidAmount &&
     extractedBill.paidAmount > 0 &&
@@ -456,13 +436,35 @@ export async function sendConfirmationList(params: {
       ? `💵 *Paid Now:* ₹${extractedBill.paidAmount} | *Balance:* ₹${extractedBill.totalAmount - extractedBill.paidAmount}`
       : '';
 
+  const hasAmbiguousCustomer = Boolean(
+    customerInfo?.ambiguousMatches && customerInfo.ambiguousMatches.length > 1
+  );
+
+  // 2-step disambiguation: when multiple customers share a name, ask ONLY for phone selection first
+  if (hasAmbiguousCustomer && customerInfo?.ambiguousMatches) {
+    const matchesText = customerInfo.ambiguousMatches
+      .map((m) => `• ${m.name} (${m.phone})`)
+      .join('\n');
+    const disambiguateText = [
+      `⚠️ *Multiple customers named "${customerName}" found:*`,
+      matchesText,
+      '',
+      `🛒 *Draft Total:* ₹${extractedBill.totalAmount}`,
+      itemsText,
+      '',
+      `👉 Reply with *customer ${customerName} <phone>* to pick the exact person first.`,
+    ].join('\n');
+
+    await safeSendTextMessage(ownerPhone, disambiguateText, instance);
+    return { success: true };
+  }
+
   // 1. Title
   const title = `📝 Confirm Bill for ${customerName}${billNumberText}`;
 
   // 2. Description: Formatted summary card with 3-tier customer info
   const description = [
     customerLine,
-    duplicateWarning,
     `🛒 *Items:*`,
     itemsText,
     amountWarning,
@@ -699,13 +701,60 @@ export async function handleButtonConfirmation(params: {
     }
   }
 
+  const partialPaidAmount = Math.max(0, Math.min(totalAmount, Number(billData.paid_amount) || 0));
+  const remainingUdhaar = Math.max(0, totalAmount - partialPaidAmount);
   const hasDeliverableCustomerPhone = isValidDeliverablePhone(billData.customer_phone);
-  const shouldGeneratePdf = Boolean(
-    billId && totalAmount > 0 && hasDeliverableCustomerPhone && !skipCustomerDispatch
-  );
 
-  const formatConfirmation = (statusLabel: 'PAID' | 'UDHAAR'): string => {
-    const base = `✅ Bill ${billNo} for ${customerName} confirmed as ${statusLabel} (Rs. ${totalAmount}).`;
+  const commitConfirmedBill = async (
+    paymentStatus: 'paid' | 'pending',
+    paidAmount: number
+  ): Promise<{ id: string; billNo: string; numericBillNo: number }> => {
+    if (billId) {
+      const { data: updated } = await supabase
+        .from('bills')
+        .update({ payment_status: paymentStatus, paid_amount: paidAmount })
+        .eq('id', billId)
+        .select('id, bill_no')
+        .single();
+      const num = updated?.bill_no || billData.bill_no || 1;
+      return { id: billId, billNo: `#${num}`, numericBillNo: num };
+    }
+
+    const { data: inserted, error: insertErr } = await supabase
+      .from('bills')
+      .insert({
+        tenant_id: action.tenant_id || null,
+        customer_id: billData.customer_id || null,
+        total_amount: totalAmount,
+        paid_amount: paidAmount,
+        items: billData.items || [],
+        image_url: billData.image_url || null,
+        payment_status: paymentStatus,
+      })
+      .select('id, bill_no')
+      .single();
+
+    if (insertErr || !inserted) {
+      throw new Error(`Failed to commit confirmed bill: ${insertErr?.message || 'Unknown error'}`);
+    }
+
+    return {
+      id: inserted.id,
+      billNo: `#${inserted.bill_no}`,
+      numericBillNo: inserted.bill_no,
+    };
+  };
+
+  const formatConfirmation = (
+    statusLabel: 'PAID' | 'UDHAAR',
+    confirmedBillNo: string
+  ): string => {
+    const icon = statusLabel === 'PAID' ? '✅' : '⏳';
+    const amountDesc =
+      statusLabel === 'UDHAAR' && partialPaidAmount > 0 && partialPaidAmount < totalAmount
+        ? `Rs. ${remainingUdhaar} remaining; Rs. ${partialPaidAmount} paid of Rs. ${totalAmount}`
+        : `Rs. ${totalAmount}`;
+    const base = `${icon} Bill ${confirmedBillNo} for ${customerName} confirmed as ${statusLabel} (${amountDesc}).`;
     if (totalAmount <= 0) {
       return `${base} (No invoice generated for ₹0 amount).`;
     }
@@ -720,15 +769,15 @@ export async function handleButtonConfirmation(params: {
 
   // 2. Perform state transitions
   if (actionChoice === 'paid') {
-    if (billId) {
-      await supabase
-        .from('bills')
-        .update({ payment_status: 'paid', paid_amount: totalAmount })
-        .eq('id', billId);
-    }
+    const committed = await commitConfirmedBill('paid', totalAmount);
+    const shouldGeneratePdf = Boolean(
+      committed.id && totalAmount > 0 && hasDeliverableCustomerPhone && !skipCustomerDispatch
+    );
 
     const updatedBillData: StoredBillData = {
       ...billData,
+      bill_id: committed.id,
+      bill_no: committed.numericBillNo,
       resolved_at: new Date().toISOString(),
     };
 
@@ -740,15 +789,15 @@ export async function handleButtonConfirmation(params: {
       })
       .eq('whatsapp_message_id', pendingActionId);
 
-    const confirmationText = formatConfirmation('PAID').replace('✅', '✅');
+    const confirmationText = formatConfirmation('PAID', committed.billNo);
     await safeSendTextMessage(senderPhone, confirmationText, instance);
 
     // Stage 5 Hook: Generate & dispatch PDF only when a deliverable phone exists and 1n was not used
-    if (shouldGeneratePdf && billId) {
+    if (shouldGeneratePdf) {
       setImmediate(() => {
         generateAndSendInvoice({
-          billId,
-          billNo: billData.bill_no || billNo.replace('#', '') || '1',
+          billId: committed.id,
+          billNo: committed.numericBillNo,
           customerName,
           customerPhone: billData.customer_phone,
           totalAmount,
@@ -767,15 +816,15 @@ export async function handleButtonConfirmation(params: {
   }
 
   if (actionChoice === 'pending') {
-    if (billId) {
-      await supabase
-        .from('bills')
-        .update({ payment_status: 'pending', paid_amount: billData.paid_amount ?? 0 })
-        .eq('id', billId);
-    }
+    const committed = await commitConfirmedBill('pending', partialPaidAmount);
+    const shouldGeneratePdf = Boolean(
+      committed.id && totalAmount > 0 && hasDeliverableCustomerPhone && !skipCustomerDispatch
+    );
 
     const updatedBillData: StoredBillData = {
       ...billData,
+      bill_id: committed.id,
+      bill_no: committed.numericBillNo,
       resolved_at: new Date().toISOString(),
     };
 
@@ -787,15 +836,15 @@ export async function handleButtonConfirmation(params: {
       })
       .eq('whatsapp_message_id', pendingActionId);
 
-    const confirmationText = formatConfirmation('UDHAAR').replace('✅', '⏳');
+    const confirmationText = formatConfirmation('UDHAAR', committed.billNo);
     await safeSendTextMessage(senderPhone, confirmationText, instance);
 
     // Stage 5 Hook: Generate & dispatch PDF only when a deliverable phone exists and 2n was not used
-    if (shouldGeneratePdf && billId) {
+    if (shouldGeneratePdf) {
       setImmediate(() => {
         generateAndSendInvoice({
-          billId,
-          billNo: billData.bill_no || billNo.replace('#', '') || '1',
+          billId: committed.id,
+          billNo: committed.numericBillNo,
           customerName,
           customerPhone: billData.customer_phone,
           totalAmount,
@@ -922,6 +971,7 @@ export async function attachCustomerToActiveDraft(params: {
       customer: { name: customer.name, phone: customer.phone },
       items,
       totalAmount: billData.total_amount ?? 0,
+      paidAmount: billData.paid_amount,
       paymentStatus: billData.payment_status || 'pending',
       detectedLanguage: 'en',
       rawTranscriptionOrOcr: billData.raw_transcription || '',
