@@ -31,6 +31,7 @@ GUIDELINES:
 3. Edge Cases:
    - If rows array is empty (0 results):
      Politely explain in the matching language that no records were found matching the criteria (e.g., "ℹ️ ఈరోజు ఎటువంటి బిల్లులు లేవు" or "ℹ️ No bills or pending debts found for this period.").
+   - If rows are unconfirmed drafts from pending_actions, label them D1, D2, D3 in order (e.g. "• *D1:* Ramesh — ₹240") and do NOT include internal status labels like "Superseded" or "awaiting_confirmation".
    - Do NOT dump raw JSON or SQL query syntax to the owner unless asked. Keep it executive, clean, and mobile-friendly.
 `;
 
@@ -83,6 +84,11 @@ export async function executeAndFormatQuery(
   // 1. Execute SQL query against read-only pool
   const rows = await executeReadonlyQuery<Record<string, unknown>>(sql);
 
+  const batchReplyFooter =
+    sql.toLowerCase().includes('pending_actions') && rows.length > 0
+      ? '\n\nReply: *confirm all* | *discard all* | *D1 1n, D2 2n* (1/1n=Paid, 2/2n=Udhaar, 3=Cancel)'
+      : '';
+
   // 2. Synthesize conversational summary via Gemini
   try {
     const promptContent = `
@@ -107,7 +113,7 @@ ${JSON.stringify(rows, null, 2)}
     });
 
     if (summary && summary.trim().length > 0) {
-      return summary.trim();
+      return `${summary.trim()}${batchReplyFooter}`;
     }
   } catch (err: unknown) {
     console.warn(
@@ -117,5 +123,5 @@ ${JSON.stringify(rows, null, 2)}
   }
 
   // 3. Fallback deterministic format
-  return deterministicFallbackFormat(question, rows);
+  return `${deterministicFallbackFormat(question, rows)}${batchReplyFooter}`;
 }
