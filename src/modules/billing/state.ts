@@ -1019,16 +1019,10 @@ export async function resolveBatchPendingDrafts(params: {
   const { text, ownerPhone, instance, tenantId = null, storeName } = params;
   const trimmed = text.trim();
 
-  const istOffsetMs = 5.5 * 60 * 60 * 1000;
-  const istNow = new Date(Date.now() + istOffsetMs);
-  istNow.setUTCHours(0, 0, 0, 0);
-  const startOfTodayIso = new Date(istNow.getTime() - istOffsetMs).toISOString();
-
   let draftQuery = supabase
     .from('pending_actions')
     .select('whatsapp_message_id, status, bill_data')
     .in('status', ['awaiting_confirmation', 'superseded'])
-    .gte('created_at', startOfTodayIso)
     .order('created_at', { ascending: true })
     .limit(10);
   if (tenantId) {
