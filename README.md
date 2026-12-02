@@ -216,13 +216,31 @@ npm run dev
 | Test | Send Message | Expected Result |
 | :--- | :--- | :--- |
 | **Bill + Paid** | `Ramesh 9876543210 2 sugar 90, 1 oil 160 paid` $\rightarrow$ `1` | Draft card $\rightarrow$ PAID confirmation + PDF to Ramesh |
-| **Silent Save** | `1n` or `2n` | Saves bill & PDF in records without messaging the customer |
+| **Silent Save** | `1n` or `2n` | Saves bill in records without generating or sending a PDF |
 | **Walk-in Guard** | `2 cold drinks 80` $\rightarrow$ `customer Ramesh 9876543210` | Blocks Udhaar for Walk-in; `customer ...` attaches Ramesh to the active draft |
 | **Partial / Settle** | `Ramesh 500, paid 300, baki 200` $\rightarrow$ `settle Ramesh 200` | Tracks partial payment (`paid_amount`) and settles oldest pending bills FIFO |
-| **Resend / Language** | `send bill #1 to 9876543210` / `set language Ramesh Telugu` | Dispatches saved PDF to phone / updates customer message language |
-| **Analytics / EOD** | `? Who owes more than 500 rupees?` / `daily summary` | Tenant-scoped read-only SQL summary / today's closing report |
+| **Resend / Language** | `send bill #1 to 9876543210` / `set language Ramesh Telugu` | Generates/dispatches PDF on demand / updates customer message language |
+| **Analytics / EOD** | `Today's sales` / `Are there any unconfirmed bills?` / `daily summary` | Tenant-scoped read-only SQL summary / unconfirmed drafts / closing report |
+| **Batch Drafts** | `confirm all` / `discard all` / `D1 1n, D2 2n` | Resolves multiple unconfirmed/superseded drafts in one message |
 | **Reminder** | `remind Ramesh` | Sends localized payment reminder to customer |
-| **Clean DB** | `npm run db:clean` *(local terminal)* | Resets tables, sequence, and storage buckets |
+| **Automated Tests** | `npm test` *(local terminal)* | Runs unit tests for routing, SQL guardrails, `@lid` security, & parsers |
+
+---
+
+### Step 7: Clearing Out & Dismantling (Local & Azure)
+
+- **Reset test bills, customers & PDFs in Supabase:**
+  ```bash
+  npm run db:clean
+  ```
+- **Stop & clear local Docker containers + WhatsApp sessions:**
+  ```bash
+  docker compose -f infra/docker-compose.yml down -v
+  ```
+- **Dismantle Azure VM, Public IP, Disks & Network (stops credit usage):**
+  ```bash
+  az group delete --name ai-billing-rg --yes --no-wait
+  ```
 
 ---
 
@@ -256,11 +274,15 @@ src/
 ├── modules/
 │   ├── billing/
 │   │   ├── bridge.ts                  # Media binary offloader to Supabase Storage
+│   │   ├── confirmations.ts           # Confirmed bill commits (`1`/`2`), `1n`/`2n`, & PDF dispatch
+│   │   ├── customer-resolver.ts       # Phone normalization & 3-tier `(name + phone)` CRM lookup
+│   │   ├── drafts.ts                  # `pending_actions` drafts, 2-step disambiguation, & `D1`/`D2` batch
 │   │   ├── extractor.ts               # Multimodal Gemini bill parser (text, audio, image)
-│   │   ├── routes.ts                  # Webhook receiver, tenant routing & shorthand resolver
+│   │   ├── routes.ts                  # Webhook receiver, auth, fast-ack & media handling
 │   │   ├── schemas.ts                 # Zod schemas for extracted bills
 │   │   ├── settlement.ts              # FIFO Udhaar debt settlement engine
-│   │   └── state.ts                   # Atomic draft state machine & 3-tier customer CRM
+│   │   ├── state.ts                   # Re-export barrel for billing state modules
+│   │   └── text-handler.ts            # Deterministic command routing & text extraction
 │   ├── invoicing/
 │   │   ├── daily-summary.ts           # Nightly 9:30 PM IST & on-demand closing report
 │   │   ├── languages.ts               # Extensible English/Hindi/Telugu message registry
