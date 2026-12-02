@@ -8,7 +8,7 @@ const PREFIX_REGEX = /^(\?|\/|!|query:)\s*/i;
 
 // 2. Linguistic question starters and analytical keywords
 const ENGLISH_QUERY_REGEX =
-  /^(who|what|how much|how many|show|list|total|sales|revenue|summary|report)\b/i;
+  /^(who|what|which|how much|how many|show|list|give|tell|total|sales|revenue|summary|report|today(?:'s)?\s+(?:sales|revenue|total|bills|summary|report|collection|udhaar)|yesterday(?:'s)?\s+(?:sales|revenue|total|bills|summary|report)|this\s+(?:week|month)(?:'s)?\s+(?:sales|revenue|total|bills|summary|report))\b/i;
 
 const HINGLISH_QUERY_REGEX =
   /^(kiska|kitna|kitne|aaj ka|kul|hisaab)\b/i;
@@ -30,7 +30,7 @@ const TRAILING_QUESTION_MARK_REGEX = /\?$/;
  */
 export function isManagerQuery(rawText: string): boolean {
   if (!rawText) return false;
-  const text = rawText.trim();
+  const text = rawText.trim().replace(/[\u2018\u2019]/g, "'");
   if (text.length === 0) return false;
 
   // 1. Fast prefix check: begins with ?, /, !, or query:

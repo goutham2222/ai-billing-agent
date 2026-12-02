@@ -49,20 +49,35 @@ export async function executeReadonlyQuery<T extends QueryResultRow = QueryResul
   sql: string,
   params: unknown[] = []
 ): Promise<T[]> {
-  const pool = getReadonlyPool();
-  let client: PoolClient | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pool = getReadonlyPool();
+    let client: PoolClient | null = null;
 
-  try {
-    client = await pool.connect();
-    // Enforce read-only transaction and strict 3s statement timeout on session
-    await client.query(
-      'SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET statement_timeout = 3000;'
-    );
-    const result = await client.query<T>(sql, params);
-    return result.rows;
-  } finally {
-    if (client) {
-      client.release();
+    try {
+      client = await pool.connect();
+      // Enforce read-only transaction and strict 3s statement timeout on session
+      await client.query(
+        'SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET statement_timeout = 3000;'
+      );
+      const result = await client.query<T>(sql, params);
+      return result.rows;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Supavisor (Supabase Shared Pooler) can briefly cache stale auth after ALTER ROLE on boot;
+      // reset the pool and retry once so the refreshed auth succeeds transparently.
+      if (attempt === 0 && msg.includes('password authentication failed')) {
+        poolInstance = null;
+        await pool.end().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      throw err;
+    } finally {
+      if (client) {
+        client.release();
+      }
     }
   }
+
+  throw new Error('Failed to execute read-only query after auth retry');
 }
