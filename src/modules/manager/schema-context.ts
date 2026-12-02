@@ -83,7 +83,7 @@ export const BUSINESS_RULES_CONTEXT = `
      ORDER BY total_quantity DESC;
 
 5. UNCONFIRMED / PENDING DRAFTS (pending_actions):
-   - Unconfirmed drafts in pending_actions have status IN ('awaiting_confirmation', 'superseded'), COALESCE(bill_data->>'bill_id', '') = '', and COALESCE((bill_data->>'total_amount')::numeric, 0) > 0.
+   - Unconfirmed drafts in pending_actions have status IN ('awaiting_confirmation', 'superseded') and COALESCE((bill_data->>'total_amount')::numeric, 0) > 0.
    - Extract draft details from bill_data->>'customer_name', (bill_data->>'total_amount')::numeric, and bill_data->>'payment_status'.
    - Always ORDER BY created_at ASC when listing unconfirmed drafts so D1, D2, ... match batch resolution order.
 

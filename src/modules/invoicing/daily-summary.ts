@@ -86,8 +86,8 @@ export async function sendDailyClosingSummary(params: {
   const { data: rawDrafts } = await pendingDraftQuery;
 
   const unconfirmedDrafts = (rawDrafts || []).filter((row) => {
-    const bd = (row.bill_data as { bill_id?: string; total_amount?: number } | null) || {};
-    return !bd.bill_id && Number(bd.total_amount || 0) > 0;
+    const bd = (row.bill_data as { total_amount?: number } | null) || {};
+    return Number(bd.total_amount || 0) > 0;
   });
 
   const draftSection =
