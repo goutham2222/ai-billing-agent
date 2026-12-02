@@ -629,6 +629,7 @@ export async function handleButtonConfirmation(params: {
   instance?: string;
   storeName?: string;
   skipCustomerDispatch?: boolean;
+  silentOwnerAck?: boolean;
 }): Promise<{ success: boolean; message: string }> {
   const {
     selectedButtonId,
@@ -636,6 +637,7 @@ export async function handleButtonConfirmation(params: {
     instance = env.BILLING_INSTANCE_NAME,
     storeName,
     skipCustomerDispatch = false,
+    silentOwnerAck = false,
   } = params;
 
   // Match pattern: action_(paid|pending|reject)_(actionId)
@@ -790,7 +792,9 @@ export async function handleButtonConfirmation(params: {
       .eq('whatsapp_message_id', pendingActionId);
 
     const confirmationText = formatConfirmation('PAID', committed.billNo);
-    await safeSendTextMessage(senderPhone, confirmationText, instance);
+    if (!silentOwnerAck) {
+      await safeSendTextMessage(senderPhone, confirmationText, instance);
+    }
 
     // Stage 5 Hook: Generate & dispatch PDF only when a deliverable phone exists and 1n was not used
     if (shouldGeneratePdf) {
@@ -837,7 +841,9 @@ export async function handleButtonConfirmation(params: {
       .eq('whatsapp_message_id', pendingActionId);
 
     const confirmationText = formatConfirmation('UDHAAR', committed.billNo);
-    await safeSendTextMessage(senderPhone, confirmationText, instance);
+    if (!silentOwnerAck) {
+      await safeSendTextMessage(senderPhone, confirmationText, instance);
+    }
 
     // Stage 5 Hook: Generate & dispatch PDF only when a deliverable phone exists and 2n was not used
     if (shouldGeneratePdf) {
@@ -884,7 +890,9 @@ export async function handleButtonConfirmation(params: {
       .eq('whatsapp_message_id', pendingActionId);
 
     const confirmationText = `❌ *Bill ${billNo} CANCELLED*\nThe draft bill for ${customerName} (₹${totalAmount}) has been cancelled.`;
-    await safeSendTextMessage(senderPhone, confirmationText, instance);
+    if (!silentOwnerAck) {
+      await safeSendTextMessage(senderPhone, confirmationText, instance);
+    }
     return { success: true, message: confirmationText };
   }
 
@@ -980,6 +988,143 @@ export async function attachCustomerToActiveDraft(params: {
     instance,
   });
 
+  return true;
+}
+
+/**
+ * Checks whether an owner reply is a nightly batch draft command
+ * (e.g. "confirm all", "discard all", or "D1 1n, D2 2, D3 3").
+ */
+export function isBatchDraftCommand(rawText: string): boolean {
+  const text = rawText.trim();
+  if (/^(?:confirm\s+all|discard\s+all|cancel\s+all)$/i.test(text)) {
+    return true;
+  }
+  return /^(?:D\d+\s+(?:1n|2n|1|2|3|paid|udhaar|pending|cancel|reject|discard)(?:[\s,;]+|$))+$/i.test(
+    text
+  );
+}
+
+/**
+ * Resolves today's unconfirmed/superseded pending_actions drafts in batch
+ * ("confirm all" silently, "discard all", or per-item "D1 1n, D2 2n, D3 3").
+ */
+export async function resolveBatchPendingDrafts(params: {
+  text: string;
+  ownerPhone: string;
+  instance: string;
+  tenantId?: string | null;
+  storeName?: string;
+}): Promise<boolean> {
+  const { text, ownerPhone, instance, tenantId = null, storeName } = params;
+  const trimmed = text.trim();
+
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(Date.now() + istOffsetMs);
+  istNow.setUTCHours(0, 0, 0, 0);
+  const startOfTodayIso = new Date(istNow.getTime() - istOffsetMs).toISOString();
+
+  let draftQuery = supabase
+    .from('pending_actions')
+    .select('whatsapp_message_id, status, bill_data')
+    .in('status', ['awaiting_confirmation', 'superseded'])
+    .gte('created_at', startOfTodayIso)
+    .order('created_at', { ascending: true })
+    .limit(10);
+  if (tenantId) {
+    draftQuery = draftQuery.eq('tenant_id', tenantId);
+  }
+  const { data: rawDrafts } = await draftQuery;
+
+  const drafts = (rawDrafts || []).filter((row) => {
+    const bd = (row.bill_data as { bill_id?: string; total_amount?: number } | null) || {};
+    return !bd.bill_id && Number(bd.total_amount || 0) > 0;
+  });
+
+  if (drafts.length === 0) {
+    await safeSendTextMessage(ownerPhone, 'ℹ️ No unconfirmed drafts found for today.', instance);
+    return true;
+  }
+
+  const results: string[] = [];
+
+  const applyChoice = async (
+    idx: number,
+    action: 'paid' | 'pending' | 'reject',
+    skipPdf: boolean
+  ): Promise<void> => {
+    const row = drafts[idx];
+    if (!row) {
+      results.push(`D${idx + 1}: not found`);
+      return;
+    }
+    const bd = (row.bill_data as StoredBillData) || {};
+    const isWalkin =
+      bd.customer_tier === 'walkin' ||
+      (bd.customer_name || '').toLowerCase() === 'walk-in customer';
+    const effectiveAction = action === 'pending' && isWalkin ? 'paid' : action;
+
+    // Re-activate superseded row so handleButtonConfirmation processes it cleanly
+    if (row.status === 'superseded') {
+      await supabase
+        .from('pending_actions')
+        .update({ status: 'awaiting_confirmation' })
+        .eq('whatsapp_message_id', row.whatsapp_message_id);
+    }
+
+    const res = await handleButtonConfirmation({
+      selectedButtonId: `action_${effectiveAction}_${row.whatsapp_message_id}`,
+      senderPhone: ownerPhone,
+      instance,
+      storeName,
+      skipCustomerDispatch: skipPdf,
+      silentOwnerAck: true,
+    });
+    const label =
+      effectiveAction === 'paid'
+        ? skipPdf
+          ? 'Paid (no PDF)'
+          : 'Paid'
+        : effectiveAction === 'pending'
+          ? skipPdf
+            ? 'Udhaar (no PDF)'
+            : 'Udhaar'
+          : 'Discarded';
+    results.push(`• *D${idx + 1}* (${bd.customer_name || 'Walk-in'} ₹${bd.total_amount ?? 0}): ${res.success ? label : 'Failed'}`);
+  };
+
+  if (/^confirm\s+all$/i.test(trimmed)) {
+    for (let i = 0; i < drafts.length; i++) {
+      const bd = (drafts[i]?.bill_data as StoredBillData | undefined) || ({} as StoredBillData);
+      const detected: 'paid' | 'pending' = bd.payment_status === 'paid' ? 'paid' : 'pending';
+      await applyChoice(i, detected, true);
+    }
+  } else if (/^(?:discard|cancel)\s+all$/i.test(trimmed)) {
+    for (let i = 0; i < drafts.length; i++) {
+      await applyChoice(i, 'reject', true);
+    }
+  } else {
+    const pairRegex = /D(\d+)\s+(1n|2n|1|2|3|paid|udhaar|pending|cancel|reject|discard)/gi;
+    let match: RegExpExecArray | null;
+    while ((match = pairRegex.exec(trimmed)) !== null) {
+      const draftIdx = parseInt(match[1] || '0', 10) - 1;
+      const token = (match[2] || '').toLowerCase();
+      const skipPdf = token === '1n' || token === '2n';
+      const action: 'paid' | 'pending' | 'reject' =
+        token === '1' || token === '1n' || token === 'paid'
+          ? 'paid'
+          : token === '2' || token === '2n' || token === 'udhaar' || token === 'pending'
+            ? 'pending'
+            : 'reject';
+      await applyChoice(draftIdx, action, skipPdf);
+    }
+  }
+
+  await safeSendTextMessage(
+    ownerPhone,
+    `✅ *Batch Draft Update:*\n${results.join('\n')}`,
+    instance
+  );
   return true;
 }
 

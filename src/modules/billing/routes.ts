@@ -7,6 +7,8 @@ import {
   sendConfirmationList,
   handleButtonConfirmation,
   attachCustomerToActiveDraft,
+  isBatchDraftCommand,
+  resolveBatchPendingDrafts,
 } from './state.js';
 import { parseSendBillCommand, resendSavedBillToPhone } from '../invoicing/resender.js';
 import { parseSettleCommand, settleCustomerUdhaar } from './settlement.js';
@@ -348,6 +350,19 @@ async function processInboundBillingMessage(
         skipCustomerDispatch
       );
       if (resolved) return;
+    }
+
+    // Check if the text is a nightly batch draft command (e.g. "confirm all", "discard all", "D1 1n, D2 2n")
+    if (isBatchDraftCommand(textContent)) {
+      log.info({ messageId, senderPhone, textContent }, '📋 Resolving batch unconfirmed drafts');
+      await resolveBatchPendingDrafts({
+        text: textContent,
+        ownerPhone,
+        instance: tenant.instanceName,
+        tenantId: tenant.id,
+        storeName: tenant.storeName,
+      });
+      return;
     }
 
     // Check if the text attaches a customer to the active draft (e.g. "customer Ramesh 9876543210")

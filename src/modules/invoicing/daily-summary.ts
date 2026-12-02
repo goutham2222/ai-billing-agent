@@ -73,12 +73,49 @@ export async function sendDailyClosingSummary(params: {
       ? topDebtors.map(([name, amt]) => `  • ${name}: Rs. ${amt.toLocaleString('en-IN')}`).join('\n')
       : '  • None (all cleared!)';
 
+  let pendingDraftQuery = supabase
+    .from('pending_actions')
+    .select('whatsapp_message_id, bill_data')
+    .in('status', ['awaiting_confirmation', 'superseded'])
+    .gte('created_at', startOfTodayIso)
+    .order('created_at', { ascending: true })
+    .limit(10);
+  if (tenantId) {
+    pendingDraftQuery = pendingDraftQuery.eq('tenant_id', tenantId);
+  }
+  const { data: rawDrafts } = await pendingDraftQuery;
+
+  const unconfirmedDrafts = (rawDrafts || []).filter((row) => {
+    const bd = (row.bill_data as { bill_id?: string; total_amount?: number } | null) || {};
+    return !bd.bill_id && Number(bd.total_amount || 0) > 0;
+  });
+
+  const draftSection =
+    unconfirmedDrafts.length > 0
+      ? `\n\n⚠️ *Unconfirmed Drafts (${unconfirmedDrafts.length}):*\n` +
+        unconfirmedDrafts
+          .map((row, idx) => {
+            const bd = (row.bill_data as {
+              customer_name?: string;
+              total_amount?: number;
+              payment_status?: string;
+            }) || {};
+            const name = bd.customer_name || 'Walk-in';
+            const amt = Number(bd.total_amount || 0);
+            const tag = bd.payment_status === 'paid' ? 'Paid' : 'Udhaar';
+            return `  • *D${idx + 1}:* ${name} — ₹${amt} [${tag}]`;
+          })
+          .join('\n') +
+        `\n\nReply: *confirm all* | *discard all* | *D1 1n, D2 2n* (1/1n=Paid, 2/2n=Udhaar, 3=Cancel; *n* skips PDF)`
+      : '';
+
   const report =
     `📊 *Daily Closing Summary — ${storeName}*\n\n` +
     `🧾 Bills Today: *${billCount}*\n` +
     `💵 Cash Collected Today: *Rs. ${cashCollected.toLocaleString('en-IN')}*\n` +
     `⏳ New Udhaar Today: *Rs. ${newUdhaar.toLocaleString('en-IN')}*\n\n` +
-    `💰 *Top Pending Udhaar:*\n${debtorLines}`;
+    `💰 *Top Pending Udhaar:*\n${debtorLines}` +
+    draftSection;
 
   await evolution.sendTextMessage(instanceName, ownerPhone, report);
 }

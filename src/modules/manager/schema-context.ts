@@ -32,7 +32,7 @@ CREATE TABLE pending_actions (
     whatsapp_message_id TEXT PRIMARY KEY,
     bill_data JSONB, -- Draft bill snapshot
     owner_phone TEXT,
-    status TEXT DEFAULT 'awaiting_confirmation', -- 'awaiting_confirmation', 'completed', 'cancelled'
+    status TEXT DEFAULT 'awaiting_confirmation', -- 'awaiting_confirmation', 'superseded', 'completed', 'cancelled'
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 `;
@@ -82,7 +82,12 @@ export const BUSINESS_RULES_CONTEXT = `
      GROUP BY item->>'name'
      ORDER BY total_quantity DESC;
 
-5. SAFETY & CONSTRAINTS:
+5. UNCONFIRMED / PENDING DRAFTS (pending_actions):
+   - Unconfirmed drafts in pending_actions have status IN ('awaiting_confirmation', 'superseded').
+   - 'awaiting_confirmation' = current active draft waiting for 1/2/3; 'superseded' = earlier unconfirmed draft replaced when a newer bill arrived.
+   - Extract draft details from bill_data->>'customer_name', (bill_data->>'total_amount')::numeric, bill_data->>'payment_status', and status.
+
+6. SAFETY & CONSTRAINTS:
    - Queries MUST be single PostgreSQL SELECT statements.
    - Do NOT use INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, GRANT, or multi-statement semicolons.
    - Always limit results to at most 50 rows if unconstrained.
